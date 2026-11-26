@@ -1,144 +1,313 @@
 <!DOCTYPE html>
-<html>
+<html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>家族の予定＆ご飯管理</title>
-  <style>
-    body { font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; padding: 10px; }
-    h1 { text-align: center; color: #2c3e50; margin: 10px 0; font-size: 20px; }
-    .container { max-width: 1000px; margin: 0 auto; background: white; padding: 10px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
-    .period-selector { text-align: center; margin-bottom: 10px; }
-    .btn { background-color: #ecf0f1; border: 1px solid #bdc3c7; padding: 6px 12px; margin: 0 3px; cursor: pointer; border-radius: 4px; font-weight: bold; font-size: 13px; }
-    .btn.active { background-color: #3498db; color: white; border-color: #2980b9; }
-    table { width: 100%; border-collapse: collapse; margin-top: 5px; table-layout: fixed; }
-    th, td { border: 1px solid #ddd; padding: 6px 4px; text-align: center; font-size: 13px; }
-    th { background-color: #34495e; color: white; font-weight: bold; }
-    tr:nth-child(even) { background-color: #f9f9f9; }
-    th.col-date, td.date-col { width: 18%; }
-    th.col-memo, td.memo-col { width: 30%; }
-    th.col-user, td.user-col { width: 13%; }
-    .date-col { font-weight: bold; background-color: #eaeded; font-size: 12px; line-height: 1.3; }
-    .sat { color: #2980b9; }
-    .sun { color: #c0392b; }
-    .memo-textarea { width: 92%; height: 45px; padding: 4px; border: 1px solid #ccc; border-radius: 4px; resize: none; font-size: 12px; font-family: inherit; box-sizing: border-box; }
-    .meal-container { display: flex; justify-content: space-between; gap: 2px; }
-    select { width: 48%; padding: 4px 1px; border-radius: 4px; border: 1px solid #ccc; background-color: #fff; cursor: pointer; font-weight: bold; font-size: 11px; text-align: center; }
-    select.val-要 { background-color: #ffeb3b; color: #000; }
-    select.val-不要 { background-color: #e0e0e0; color: #757575; }
-    select.val-ー { background-color: #ffffff; color: #333; }
-    .status { text-align: center; color: #27ae60; font-weight: bold; height: 18px; margin-top: 5px; font-size: 13px; }
-    @media (max-width: 480px) { 
-      body { padding: 2px; } .container { padding: 5px; } th, td { padding: 4px 2px; font-size: 11px; }
-      .date-col { font-size: 10px; } .memo-textarea { font-size: 11px; height: 42px; } select { font-size: 10px; padding: 4px 0; }
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Gemini 音声おしゃべり</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font-family: "Hiragino Sans", "Meiryo", sans-serif; background: #f4f5f7; color: #222;
+         display: flex; flex-direction: column; }
+  header { background: #1a73e8; color: #fff; padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  header h1 { font-size: 17px; margin: 0; flex: 1; white-space: nowrap; }
+  header select, header button, header label { font-size: 12px; }
+  header select, header button { padding: 4px 6px; border-radius: 6px; border: none; }
+  #log { flex: 1; overflow-y: auto; padding: 12px; }
+  .msg { max-width: 85%; margin: 6px 0; padding: 9px 13px; border-radius: 12px; line-height: 1.6;
+         white-space: pre-wrap; word-wrap: break-word; }
+  .user { background: #1a73e8; color: #fff; margin-left: auto; border-bottom-right-radius: 2px; }
+  .model { background: #fff; border: 1px solid #ddd; border-bottom-left-radius: 2px; }
+  .error { background: #fde8e8; color: #b00020; border: 1px solid #f5c2c2; }
+  .interim { opacity: .6; font-style: italic; }
+  .note { font-size: 11px; color: #888; margin-top: 4px; }
+
+  #voice { background: #fff; border-top: 1px solid #ddd; padding: 10px 12px 6px; text-align: center; }
+  #status { font-size: 14px; color: #555; margin-bottom: 8px; min-height: 1.4em; }
+  #mic { width: 96px; height: 96px; border-radius: 50%; border: none; background: #1a73e8; color: #fff;
+         font-size: 40px; cursor: pointer; box-shadow: 0 3px 10px rgba(0,0,0,.2);
+         -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none;
+         transition: transform .1s, background .1s; }
+  #mic.on { background: #e53935; transform: scale(1.1); animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(229,57,53,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,57,53,0); } }
+  #hint { font-size: 12px; color: #888; margin-top: 6px; }
+
+  form { display: flex; gap: 6px; padding: 8px 12px 12px; background: #fff; }
+  #text { flex: 1; padding: 8px; font-size: 15px; border-radius: 8px; border: 1px solid #ccc; font-family: inherit; }
+  #sendBtn { padding: 0 14px; font-size: 14px; background: #1a73e8; color: #fff; border: none; border-radius: 8px; }
+</style>
 </head>
 <body>
-  <div class="container">
-    <h1>🏡 予定メモ＆食事要否</h1>
-    <div class="period-selector">
-      <button id="btn-7" class="btn active" onclick="changePeriod(7)">1週間分</button>
-      <button id="btn-14" class="btn" onclick="changePeriod(14)">2週間分</button>
-      <button id="btn-30" class="btn" onclick="changePeriod(30)">1ヶ月分</button>
-    </div>
-    <div id="status" class="status">データを読み込み中...</div>
-    <table>
-      <thead>
-        <tr>
-          <th class="col-date">日付</th> <th class="col-memo">メモ</th>
-          <th class="col-user">kou<br><span style="font-size:10px; font-weight:normal;">昼 / 夜</span></th>
-          <th class="col-user">chi<br><span style="font-size:10px; font-weight:normal;">昼 / 夜</span></th>
-          <th class="col-user">mar<br><span style="font-size:10px; font-weight:normal;">昼 / 夜</span></th>
-          <th class="col-user">yur<br><span style="font-size:10px; font-weight:normal;">昼 / 夜</span></th>
-        </tr>
-      </thead>
-      <tbody id="table-body"></tbody>
-    </table>
-  </div>
+<header>
+  <h1>🎙 Gemini おしゃべり</h1>
+  <select id="model" title="モデル">
+    <option value="gemini-3.8-flash">3.8-flash</option>
+    <option value="gemini-flash-lite-latest">flash-lite</option>
+    <option value="gemini-3.5-flash-lite">3.5-flash-lite</option>
+    <option value="gemini-flash-latest">flash</option>
+  </select>
+  <select id="rate" title="話す速さ">
+    <option value="0.9">ゆっくり</option>
+    <option value="1.1" selected>ふつう</option>
+    <option value="1.4">はやい</option>
+  </select>
+  <label><input type="checkbox" id="speakOn" checked> 読み上げ</label>
+  <button id="clear" type="button">リセット</button>
+</header>
 
-  <script>
-    // 新しいウェブアプリURLを埋め込みました
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbyTJlahoSGMSf-jjPAXFeeCfVIFGhz-YGfErytxXTIGZbTTN64XBl_WCCcyZo5-NmDEdg/exec";
+<div id="log"></div>
 
-    let currentDays = 7;
-    window.onload = function() { loadData(); };
+<div id="voice">
+  <div id="status">準備中…</div>
+  <button id="mic" type="button" aria-label="押している間だけ話す">🎤</button>
+  <div id="hint"></div>
+</div>
 
-    function changePeriod(days) {
-      currentDays = days;
-      document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
-      document.getElementById('btn-' + days).classList.add('active');
-      loadData();
+<form id="form">
+  <input id="text" type="text" placeholder="文字で送ることもできます" autocomplete="off">
+  <button id="sendBtn" type="submit">送信</button>
+</form>
+
+<script>
+// ★ ここにデプロイした GAS ウェブアプリのURL（.../exec）を設定してください
+const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbyLOBuwmai5HVu6_NeeKOg6dqLJXxswTia_ZG0kIggbmWPW3QA86hr8Ga2PUbdRo8825g/exec";
+
+const SYSTEM_PROMPT =
+  "あなたは気さくで親切な日本語の話し相手です。返事は音声で読み上げられるので、" +
+  "話し言葉で2〜4文程度に短くまとめてください。箇条書き・記号・絵文字・マークダウンは使わないでください。";
+const FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest"];
+
+const $ = id => document.getElementById(id);
+const log = $("log"), statusEl = $("status"), mic = $("mic"), modelSel = $("model");
+let history = [];
+
+// ---------- 画面表示 ----------
+function addMsg(role, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + role;
+  d.textContent = text;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+function setStatus(s) { statusEl.textContent = s; }
+const isTouch = matchMedia("(pointer: coarse)").matches;
+const IDLE_TEXT = isTouch ? "🎤ボタンを押している間だけ聞き取ります" : "スペースキー（または🎤）を押している間だけ聞き取ります";
+
+// ---------- 読み上げ（音声合成） ----------
+const synth = window.speechSynthesis;
+let jaVoice = null, speakToken = 0;
+function pickVoice() {
+  if (!synth) return;
+  const vs = synth.getVoices().filter(v => /^ja/i.test(v.lang));
+  jaVoice = vs.find(v => /Google|Kyoko|Otoya|Nanami|Haruka/i.test(v.name)) || vs[0] || null;
+}
+if (synth) { pickVoice(); synth.onvoiceschanged = pickVoice; }
+
+function toSpeech(t) {
+  return t.replace(/```[\s\S]*?```/g, "").replace(/[*#`>_~]/g, "").replace(/^\s*[-・]\s*/gm, "");
+}
+function speak(text) {
+  if (!synth || !$("speakOn").checked) { setStatus(IDLE_TEXT); return; }
+  stopSpeaking();
+  const token = ++speakToken;
+  const parts = toSpeech(text).split(/(?<=[。！？!?\n])/).map(s => s.trim()).filter(Boolean);
+  if (!parts.length) { setStatus(IDLE_TEXT); return; }
+  setStatus("🔊 話しています…（押すと遮って話せます）");
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p);
+    u.lang = "ja-JP";
+    if (jaVoice) u.voice = jaVoice;
+    u.rate = parseFloat($("rate").value);
+    if (i === parts.length - 1) u.onend = u.onerror = () => { if (token === speakToken && !listening) setStatus(IDLE_TEXT); };
+    synth.speak(u);
+  });
+}
+function stopSpeaking() { speakToken++; if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
+
+// ---------- 聞き取り（音声認識） ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, holding = false, committed = "", sessionText = "", interimEl = null;
+
+function newRecognizer() {
+  const r = new SR();
+  r.lang = "ja-JP";
+  r.interimResults = true;
+  r.continuous = false;
+  r.onresult = e => {
+    sessionText = Array.from(e.results).map(x => x[0].transcript).join("");
+    showInterim(committed + sessionText);
+  };
+  r.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      holding = false;
+      setStatus("⚠ マイクが許可されていません。ブラウザの設定でマイクを許可してください");
+    } else if (e.error !== "no-speech" && e.error !== "aborted") {
+      setStatus("⚠ 音声認識エラー: " + e.error);
+    }
+  };
+  r.onend = () => {
+    committed += sessionText; sessionText = "";
+    if (holding) { try { r.start(); return; } catch (e) {} }
+    listening = false;
+    mic.classList.remove("on");
+    const text = committed.trim();
+    committed = "";
+    if (interimEl) { interimEl.remove(); interimEl = null; }
+    if (text) sendMessage(text);
+    else if (!statusEl.textContent.startsWith("⚠")) setStatus(IDLE_TEXT);
+  };
+  return r;
+}
+function showInterim(t) {
+  if (!interimEl) interimEl = addMsg("user interim", "");
+  interimEl.textContent = t || "…";
+  log.scrollTop = log.scrollHeight;
+}
+
+let ttsUnlocked = false;
+function startListening() {
+  if (holding) return;
+  if (synth && !ttsUnlocked) { synth.speak(new SpeechSynthesisUtterance("")); ttsUnlocked = true; }
+  stopSpeaking();
+  abortRequest();
+  holding = true;
+  mic.classList.add("on");
+  setStatus("👂 聞いています…（離すと送信）");
+  if (!SR) return;
+  if (listening) return;
+  committed = ""; sessionText = "";
+  rec = newRecognizer();
+  try { rec.start(); listening = true; } catch (e) { setStatus("⚠ " + e.message); }
+}
+function stopListening() {
+  if (!holding) return;
+  holding = false;
+  if (!SR) { mic.classList.remove("on"); setStatus(IDLE_TEXT); return; }
+  if (rec && listening) rec.stop();
+  else { mic.classList.remove("on"); setStatus(IDLE_TEXT); }
+}
+
+mic.addEventListener("pointerdown", e => { e.preventDefault(); mic.setPointerCapture?.(e.pointerId); startListening(); });
+mic.addEventListener("pointerup", stopListening);
+mic.addEventListener("pointercancel", stopListening);
+mic.addEventListener("contextmenu", e => e.preventDefault());
+const inField = el => el && (el.tagName === "INPUT" && el.type === "text" || el.tagName === "TEXTAREA");
+document.addEventListener("keydown", e => {
+  if (e.code !== "Space" || inField(document.activeElement)) return;
+  e.preventDefault();
+  if (!e.repeat) startListening();
+});
+document.addEventListener("keyup", e => {
+  if (e.code !== "Space" || inField(document.activeElement)) return;
+  e.preventDefault();
+  stopListening();
+});
+window.addEventListener("blur", stopListening);
+
+// ---------- GAS 経由で Gemini へ送信（1回送信・軽量） ----------
+let currentAbort = null;
+function abortRequest() {
+  if (currentAbort) { currentAbort.abort(); currentAbort = null; }
+}
+
+async function callViaGas(model, nextHistory, signal) {
+  const res = await fetch(GAS_WEBAPP_URL, {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({
+      model,
+      history: nextHistory,
+      systemInstruction: SYSTEM_PROMPT
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) {
+    const err = new Error(`[${json.status || res.status}] ` + (json.error || res.statusText));
+    err.status = json.status || res.status;
+    throw err;
+  }
+  return json.reply || "（応答が空でした）";
+}
+
+async function sendMessage(text) {
+  if (!GAS_WEBAPP_URL || GAS_WEBAPP_URL.includes("あなたのデプロイID")) {
+    addMsg("error", "エラー: GAS_WEBAPP_URL にデプロイしたGASのURLを設定してください。");
+    return;
+  }
+
+  abortRequest();
+  const nextHistory = [...history, { role: "user", parts: [{ text }] }];
+  addMsg("user", text);
+  const waiting = addMsg("model", "考え中…");
+  setStatus("💭 考え中…");
+  const ctrl = new AbortController();
+  currentAbort = ctrl;
+
+  try {
+    const models = [modelSel.value, ...FALLBACK_MODELS.filter(m => m !== modelSel.value)];
+    let reply = "", used = null, lastErr = null;
+
+    for (const m of models) {
+      try {
+        reply = await callViaGas(m, nextHistory, ctrl.signal);
+        used = m;
+        break;
+      } catch (err) {
+        if (err.name === "AbortError") throw err;
+        lastErr = err;
+        if (![503, 429, 404, 500].includes(err.status)) throw err;
+      }
     }
 
-    // データを読み込む関数
-    function loadData() {
-      document.getElementById('status').innerText = 'データを読み込み中...';
-      
-      fetch(GAS_URL, {
-        method: "POST",
-        body: JSON.stringify({ action: "get", days: currentDays })
-      })
-      .then(res => res.json())
-      .then(response => {
-        if(response.success) { renderTable(response.data); } else { showError(response.error); }
-      })
-      .catch(showError);
+    if (!used) throw lastErr || new Error("応答を取得できませんでした。");
+    if (ctrl.signal.aborted) throw new DOMException("aborted", "AbortError");
+
+    history = [...nextHistory, { role: "model", parts: [{ text: reply }] }];
+    waiting.textContent = reply;
+    if (used !== modelSel.value) {
+      const n = document.createElement("div");
+      n.className = "note";
+      n.textContent = `※ ${used} で回答`;
+      waiting.appendChild(n);
     }
-
-    // 表を描画する関数
-    function renderTable(data) {
-      const tbody = document.getElementById('table-body');
-      tbody.innerHTML = '';
-      data.forEach(row => {
-        const tr = document.createElement('tr');
-        let dayClass = row.day === '土' ? 'sat' : (row.day === '日' ? 'sun' : '');
-        const shortDate = row.date.substring(5).replace('-', '/');
-        
-        tr.innerHTML = `
-          <td class="date-col ${dayClass}">${shortDate}<br>(${row.day})</td>
-          <td class="memo-col"><textarea class="memo-textarea" onchange="updateData('${row.date}', 'イベント', this.value)">${row.event}</textarea></td>
-          <td class="user-col"><div class="meal-container">${createSelect(row.date, 'kou_昼', row.kou_lunch)}${createSelect(row.date, 'kou_夜', row.kou_dinner)}</div></td>
-          <td class="user-col"><div class="meal-container">${createSelect(row.date, 'chi_昼', row.chi_lunch)}${createSelect(row.date, 'chi_夜', row.chi_dinner)}</div></td>
-          <td class="user-col"><div class="meal-container">${createSelect(row.date, 'mar_昼', row.mar_lunch)}${createSelect(row.date, 'mar_夜', row.mar_dinner)}</div></td>
-          <td class="user-col"><div class="meal-container">${createSelect(row.date, 'yur_昼', row.yur_lunch)}${createSelect(row.date, 'yur_夜', row.yur_dinner)}</div></td>
-        `;
-        tbody.appendChild(tr);
-      });
-      document.getElementById('status').innerText = '最新の状態です';
+    log.scrollTop = log.scrollHeight;
+    if (!holding) speak(reply);
+  } catch (e) {
+    if (e.name === "AbortError") {
+      waiting.className = "msg model note";
+      waiting.textContent = "（中断しました）";
+    } else {
+      waiting.className = "msg error";
+      waiting.textContent = "エラー: " + e.message;
+      if (!holding) setStatus(IDLE_TEXT);
     }
+  } finally {
+    if (currentAbort === ctrl) currentAbort = null;
+  }
+}
 
-    function createSelect(date, colName, currentValue) {
-      return `
-        <select class="val-${currentValue}" onchange="updateData('${date}', '${colName}', this.value); updateSelectColor(this);">
-          <option value="ー" ${currentValue === 'ー' ? 'selected' : ''}>ー</option>
-          <option value="要" ${currentValue === '要' ? 'selected' : ''}>要</option>
-          <option value="不要" ${currentValue === '不要' ? 'selected' : ''}>不要</option>
-        </select>
-      `;
-    }
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  const t = $("text").value.trim();
+  if (!t) return;
+  $("text").value = "";
+  $("text").blur();
+  stopSpeaking();
+  sendMessage(t);
+});
+$("clear").addEventListener("click", () => { stopSpeaking(); abortRequest(); history = []; log.innerHTML = ""; setStatus(IDLE_TEXT); });
+$("speakOn").addEventListener("change", () => { if (!$("speakOn").checked) stopSpeaking(); });
 
-    function updateSelectColor(selectEl) { selectEl.className = 'val-' + selectEl.value; }
-
-    // データを更新する関数
-    function updateData(date, colName, value) {
-      document.getElementById('status').innerText = '保存中...';
-      
-      fetch(GAS_URL, {
-        method: "POST",
-        body: JSON.stringify({ action: "update", date: date, colName: colName, value: value })
-      })
-      .then(res => res.json())
-      .then(response => {
-        if(response.success) {
-          document.getElementById('status').innerText = '保存しました！';
-          setTimeout(() => { document.getElementById('status').innerText = '最新の状態です'; }, 2000);
-        } else { showError(response.error); }
-      })
-      .catch(showError);
-    }
-
-    function showError(err) { document.getElementById('status').innerText = 'エラーが発生しました'; console.error(err); }
-  </script>
+if (!SR) {
+  setStatus("⚠ このブラウザは音声認識に対応していません（文字入力は使えます）");
+  $("hint").textContent = "PCはChrome／Edge、iPhoneはSafariでお使いください";
+} else {
+  setStatus(IDLE_TEXT);
+  $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "押したまま話して、話し終わったら離してください";
+}
+addMsg("model", "こんにちは！ボタンを押しながら話しかけてくださいね。");
+</script>
 </body>
 </html>
