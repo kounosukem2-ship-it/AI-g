@@ -57,6 +57,7 @@
              box-shadow: 0 2px 6px rgba(0,0,0,.12); touch-action: manipulation;
              -webkit-user-select: none; user-select: none; }
   #nButton:active { background: #d8e7ff; transform: scale(.96); }
+  #nButton[hidden] { display: none !important; }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(229,57,53,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,57,53,0); } }
   #hint { font-size: 12px; color: #888; margin-top: 6px; }
 
@@ -125,7 +126,7 @@
   <div id="status">準備中…</div>
   <div id="voiceControls">
     <button id="mic" type="button" aria-label="押している間だけ話す">🎤</button>
-    <button id="nButton" type="button" aria-label="相手の英語を表示してリピート">n</button>
+    <button id="nButton" type="button" aria-label="相手の英語を表示してリピート" hidden>n</button>
   </div>
   <div id="hint"></div>
 </div>
@@ -377,7 +378,8 @@ function createRecognizer() {
   const r = new SR();
   r.lang = targetSpeechLang();
   r.interimResults = true;
-  r.continuous = false;
+  // iPhoneでは短い無音で認識が終了しないよう、押している間は継続認識する
+  r.continuous = true;
 
   r.onstart = () => {
     listening = true;
@@ -504,15 +506,9 @@ function startListening() {
   mic.classList.add("on");
   setStatus("👂 聞いています…（離すと送信）");
 
-  // 英会話中も、相手の発言は n キーを押したときだけ表示する。
-  // スペースキーは自分の英語の返答入力に専念させる。
-
-  if (!SR) return;
-
-  startTimer = setTimeout(() => {
-    startTimer = null;
-    beginRecognitionNow();
-  }, 40);
+  // iPhone Safariでは、マイク開始をタップ操作の直後に同期実行する必要がある。
+  // setTimeoutを挟むとユーザー操作の許可が失われ、2回目以降に失敗することがある。
+  if (SR) beginRecognitionNow();
 }
 
 function stopListening() {
@@ -555,7 +551,10 @@ const nButton = $("nButton");
 nButton.addEventListener("click", () => handleNKeyPress());
 
 function updateNButtonVisibility() {
-  nButton.style.display = (isEnglish() && !inSetup()) ? "inline-flex" : "none";
+  // 英会話の練習開始後だけ表示（日本語モード／設定画面では非表示）
+  const shouldShow = isEnglish() && practiceStarted;
+  nButton.hidden = !shouldShow;
+  nButton.style.display = shouldShow ? "inline-flex" : "none";
   nButton.style.alignItems = "center";
   nButton.style.justifyContent = "center";
 }
@@ -842,8 +841,8 @@ $("lang").addEventListener("change", () => {
   history = [];
   log.innerHTML = "";
   $("lang").blur();
-  if (isEnglish()) { showSetup(); return; }
   updateNButtonVisibility();
+  if (isEnglish()) { showSetup(); return; }
   practiceStarted = false;
   document.body.classList.remove("setup-mode");
   $("scenarioBar").style.display = "none";
