@@ -51,6 +51,12 @@
          -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none;
          transition: transform .1s, background .1s; }
   #mic.on { background: #e53935; transform: scale(1.1); animation: pulse 1s infinite; }
+  #voiceControls { display: flex; align-items: center; justify-content: center; gap: 14px; }
+  #nButton { display: none; width: 64px; height: 64px; border-radius: 50%; border: 1px solid #1a73e8;
+             background: #eef4fe; color: #1a73e8; font-size: 23px; font-weight: bold; cursor: pointer;
+             box-shadow: 0 2px 6px rgba(0,0,0,.12); touch-action: manipulation;
+             -webkit-user-select: none; user-select: none; }
+  #nButton:active { background: #d8e7ff; transform: scale(.96); }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(229,57,53,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,57,53,0); } }
   #hint { font-size: 12px; color: #888; margin-top: 6px; }
 
@@ -117,7 +123,10 @@
 
 <div id="voice">
   <div id="status">準備中…</div>
-  <button id="mic" type="button" aria-label="押している間だけ話す">🎤</button>
+  <div id="voiceControls">
+    <button id="mic" type="button" aria-label="押している間だけ話す">🎤</button>
+    <button id="nButton" type="button" aria-label="相手の英語を表示してリピート">n</button>
+  </div>
   <div id="hint"></div>
 </div>
 
@@ -541,6 +550,16 @@ mic.addEventListener("pointerup", stopListening);
 mic.addEventListener("pointercancel", stopListening);
 mic.addEventListener("contextmenu", e => e.preventDefault());
 
+// iPhone/iPad向け：画面上の「n」ボタンもキーボードのnと同じ処理
+const nButton = $("nButton");
+nButton.addEventListener("click", () => handleNKeyPress());
+
+function updateNButtonVisibility() {
+  nButton.style.display = (isEnglish() && !inSetup()) ? "inline-flex" : "none";
+  nButton.style.alignItems = "center";
+  nButton.style.justifyContent = "center";
+}
+
 // ---------- GAS 経由で Gemini へ送信（1回送信・軽量） ----------
 let currentAbort = null;
 function abortRequest() {
@@ -784,6 +803,7 @@ function showSetup() {
   $("situation").value = currentSituation;
   $("scenarioBar").style.display = "none";
   document.body.classList.add("setup-mode");
+  updateNButtonVisibility();
   setStatus(isTouch ? "シチュエーションを入力して、スタートを押してください"
                     : "シチュエーションを入力（スペース長押し／🎤で日本語の音声入力も可）");
 }
@@ -794,6 +814,7 @@ function startPractice() {
   history = [];
   log.innerHTML = "";
   document.body.classList.remove("setup-mode");
+  updateNButtonVisibility();
   $("situation").blur();
   $("scenarioText").textContent = "🎬 " + (currentSituation || "自由な雑談");
   $("scenarioBar").style.display = "flex";
@@ -822,6 +843,7 @@ $("lang").addEventListener("change", () => {
   log.innerHTML = "";
   $("lang").blur();
   if (isEnglish()) { showSetup(); return; }
+  updateNButtonVisibility();
   practiceStarted = false;
   document.body.classList.remove("setup-mode");
   $("scenarioBar").style.display = "none";
@@ -833,7 +855,10 @@ $("lang").addEventListener("change", () => {
 });
 
 if (isEnglish()) showSetup();
-else addMsg("model", LANG_CONFIG[getLang()].greeting);
+else {
+  updateNButtonVisibility();
+  addMsg("model", LANG_CONFIG[getLang()].greeting);
+}
 </script>
 </body>
 </html>
