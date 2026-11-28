@@ -311,7 +311,7 @@ voiceDetailSel.addEventListener("change", () => {
   stopSpeaking();
 });
 
-// ---------- 聞き取り（音声認識：PC・iPhone両対応） ----------
+// ---------- 聞き取り（音声認識：2回目以降も安定させる版） ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, holding = false, committed = "", sessionText = "", interimEl = null;
 let startTimer = null, ttsUnlocked = false;
@@ -320,62 +320,56 @@ function targetSpeechLang() {
   return inSetup() ? "ja-JP" : getLang();
 }
 
-function getRecognizer() {
+function createRecognizer() {
   if (!SR) return null;
-  if (!rec) {
-    rec = new SR();
-    rec.interimResults = true;
-    rec.continuous = false;
+  const r = new SR();
+  r.lang = targetSpeechLang();
+  r.interimResults = true;
+  r.continuous = false;
 
-    rec.onresult = e => {
-      sessionText = Array.from(e.results).map(x => x[0].transcript).join("");
-      showInterim(committed + sessionText);
-    };
+  r.onstart = () => {
+    listening = true;
+  };
 
-    rec.onerror = e => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        holding = false;
-        listening = false;
-        mic.classList.remove("on");
-        setStatus("⚠ マイクが許可されていません。ブラウザやiPhoneの設定でマイクを許可してください");
-      } else if (e.error !== "no-speech" && e.error !== "aborted") {
-        setStatus("⚠ 音声認識エラー: " + e.error);
-      }
-    };
+  r.onresult = e => {
+    sessionText = Array.from(e.results).map(x => x[0].transcript).join("");
+    showInterim(committed + sessionText);
+  };
 
-    rec.onend = () => {
-      committed += sessionText;
-      sessionText = "";
-      listening = false;
-
-      if (holding && !statusEl.textContent.startsWith("⚠")) {
-        try {
-          rec.lang = targetSpeechLang();
-          rec.start();
-          listening = true;
-          return;
-        } catch (_) {
-          holding = false;
-        }
-      }
-
+  r.onerror = e => {
+    listening = false;
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      holding = false;
       mic.classList.remove("on");
-      const text = committed.trim();
-      committed = "";
-      if (interimEl) { interimEl.remove(); interimEl = null; }
+      setStatus("⚠ マイクが許可されていません。ブラウザやiPhoneの設定でマイクを許可してください");
+    } else if (e.error !== "no-speech" && e.error !== "aborted") {
+      setStatus("⚠ 音声認識エラー: " + e.error);
+    }
+  };
 
-      if (text && inSetup()) {
-        $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
-        setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
-      } else if (text) {
-        sendMessage(text);
-      } else if (!statusEl.textContent.startsWith("⚠")) {
-        setStatus(IDLE_TEXT);
-      }
-    };
-  }
-  rec.lang = targetSpeechLang();
-  return rec;
+  r.onend = () => {
+    committed += sessionText;
+    sessionText = "";
+    listening = false;
+    holding = false;
+    rec = null;
+
+    mic.classList.remove("on");
+    const text = committed.trim();
+    committed = "";
+    if (interimEl) { interimEl.remove(); interimEl = null; }
+
+    if (text && inSetup()) {
+      $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
+      setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
+    } else if (text) {
+      sendMessage(text);
+    } else if (!statusEl.textContent.startsWith("⚠")) {
+      setStatus(IDLE_TEXT);
+    }
+  };
+
+  return r;
 }
 
 function showInterim(t) {
@@ -387,24 +381,28 @@ function showInterim(t) {
 
 function beginRecognitionNow() {
   if (!holding) return;
-  const r = getRecognizer();
+  if (rec) {
+    try { rec.abort(); } catch (_) {}
+    rec = null;
+  }
+  const r = createRecognizer();
   if (!r) return;
-  if (listening) return;
+  rec = r;
   committed = "";
   sessionText = "";
+  listening = false;
   try {
     r.start();
-    listening = true;
   } catch (e) {
-    if (e.name !== "InvalidStateError") {
-      setStatus("⚠ " + e.message);
-    }
+    holding = false;
+    mic.classList.remove("on");
+    setStatus("⚠ " + e.message);
   }
 }
 
 function startListening() {
-  if (holding) return;
   if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+  if (holding || listening) return;
 
   if (synth && !ttsUnlocked) {
     populateVoices();
@@ -434,7 +432,6 @@ function startListening() {
 
 function stopListening() {
   if (startTimer) { clearTimeout(startTimer); startTimer = null; }
-  if (!holding) return;
   holding = false;
 
   if (!SR) {
@@ -443,9 +440,17 @@ function stopListening() {
     return;
   }
 
-  if (rec && listening) {
-    try { rec.stop(); } catch (_) {}
+  if (rec) {
+    try {
+      rec.stop();
+    } catch (_) {
+      listening = false;
+      rec = null;
+      mic.classList.remove("on");
+      setStatus(IDLE_TEXT);
+    }
   } else {
+    listening = false;
     mic.classList.remove("on");
     setStatus(IDLE_TEXT);
   }
@@ -633,5 +638,3 @@ else addMsg("model", LANG_CONFIG[getLang()].greeting);
 </body>
 </html>
 ```[cite: 1]
-
-もし iPhone で長押し中に指が離れたと判定されやすい場合は、タッチ操作時だけタップ開始・タップ終了にする形にも調整できます。お気軽にお知らせください。
