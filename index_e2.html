@@ -126,7 +126,7 @@
   <div id="status">準備中…</div>
   <div id="voiceControls">
     <button id="mic" type="button" aria-label="押している間だけ話す">🎤</button>
-    <button id="nButton" type="button" aria-label="相手の英語を表示してリピート" hidden>n</button>
+    <button id="nButton" type="button" aria-label="相手の英語を表示してリピート" hidden>ﾋﾝﾄ</button>
   </div>
   <div id="hint"></div>
 </div>
@@ -364,7 +364,7 @@ voiceDetailSel.addEventListener("change", () => {
   stopSpeaking();
 });
 
-// ---------- 聞き取り（音声認識：2回目以降も安定させる版） ----------
+// ---------- 聞き取り（iPhone Safariの認識終了時に自動再開） ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, holding = false, committed = "", sessionText = "", interimEl = null;
 let startTimer = null, ttsUnlocked = false;
@@ -397,6 +397,9 @@ function createRecognizer() {
       mic.classList.remove("on");
       setStatus("⚠ マイクが許可されていません。ブラウザやiPhoneの設定でマイクを許可してください");
     } else if (e.error !== "no-speech" && e.error !== "aborted") {
+      // 回復不能なエラーで再起動を繰り返さない
+      holding = false;
+      mic.classList.remove("on");
       setStatus("⚠ 音声認識エラー: " + e.error);
     }
   };
@@ -405,8 +408,28 @@ function createRecognizer() {
     committed += sessionText;
     sessionText = "";
     listening = false;
-    holding = false;
     rec = null;
+
+    // iPhone Safariは音声認識を途中で終了することがある。
+    // マイクを押し続けている間は、途中結果を保持して次の認識セッションへつなぐ。
+    if (holding) {
+      showInterim(committed);
+      setTimeout(() => {
+        if (!holding || rec) return;
+        const next = createRecognizer();
+        if (!next) return;
+        rec = next;
+        try {
+          next.start();
+        } catch (err) {
+          rec = null;
+          holding = false;
+          mic.classList.remove("on");
+          setStatus("⚠ 音声認識を再開できませんでした: " + err.message);
+        }
+      }, 250);
+      return;
+    }
 
     mic.classList.remove("on");
     const text = committed.trim();
