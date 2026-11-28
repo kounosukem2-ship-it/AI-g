@@ -203,7 +203,6 @@ function classifyVoice(v) {
 function populateVoices() {
   if (!synth) return;
   const all = synth.getVoices() || [];
-  // 選んだ言語の声だけを候補にする（英語は米国→英国→その他の英語の順）
   if (isEnglish()) {
     jaVoices = [
       ...all.filter(v => /^en(-|_)US/i.test(v.lang)),
@@ -261,7 +260,6 @@ function resolveVoiceAndPitch() {
     return { voice: m, pitch: isFallbackPitch ? 0.78 : 0.95 };
   }
 
-  // 自動：自然な声を優先（Edgeの "Natural"、Chromeの "Google US English"、Mac/iPhoneの Samantha など）
   const autoVoice = isEnglish()
     ? (jaVoices.find(v => /Natural/i.test(v.name))
        || jaVoices.find(v => /Google US English/i.test(v.name))
@@ -279,7 +277,6 @@ function speak(text) {
   if (!synth || !$("speakOn").checked) { setStatus(IDLE_TEXT); return; }
   stopSpeaking();
   const token = ++speakToken;
-  // 文ごとに区切って読む（英語はピリオドでも区切る）
   const parts = toSpeech(text).split(/(?<=[。！？!?.\n])\s+|(?<=[。！？\n])/).map(s => s.trim()).filter(Boolean);
   if (!parts.length) { setStatus(IDLE_TEXT); return; }
   const { voice, pitch } = resolveVoiceAndPitch();
@@ -314,84 +311,155 @@ voiceDetailSel.addEventListener("change", () => {
   stopSpeaking();
 });
 
-// ---------- 聞き取り（音声認識） ----------
+// ---------- 聞き取り（音声認識：PC・iPhone両対応） ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, holding = false, committed = "", sessionText = "", interimEl = null;
+let startTimer = null, ttsUnlocked = false;
 
-function newRecognizer() {
-  const r = new SR();
-  // 英語モードでは英語として聞き取る（カタカナにならない）。シチュエーション入力中だけは日本語
-  r.lang = inSetup() ? "ja-JP" : getLang();
-  r.interimResults = true;
-  r.continuous = false;
-  r.onresult = e => {
-    sessionText = Array.from(e.results).map(x => x[0].transcript).join("");
-    showInterim(committed + sessionText);
-  };
-  r.onerror = e => {
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      holding = false;
-      setStatus("⚠ マイクが許可されていません。ブラウザの設定でマイクを許可してください");
-    } else if (e.error !== "no-speech" && e.error !== "aborted") {
-      setStatus("⚠ 音声認識エラー: " + e.error);
-    }
-  };
-  r.onend = () => {
-    committed += sessionText; sessionText = "";
-    if (holding) { try { r.start(); return; } catch (e) {} }
-    listening = false;
-    mic.classList.remove("on");
-    const text = committed.trim();
-    committed = "";
-    if (interimEl) { interimEl.remove(); interimEl = null; }
-    if (text && inSetup()) {
-      // シチュエーション入力中は、話した内容を入力欄に入れるだけ
-      $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
-      setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
-    }
-    else if (text) sendMessage(text);
-    else if (!statusEl.textContent.startsWith("⚠")) setStatus(IDLE_TEXT);
-  };
-  return r;
+function targetSpeechLang() {
+  return inSetup() ? "ja-JP" : getLang();
 }
+
+function getRecognizer() {
+  if (!SR) return null;
+  if (!rec) {
+    rec = new SR();
+    rec.interimResults = true;
+    rec.continuous = false;
+
+    rec.onresult = e => {
+      sessionText = Array.from(e.results).map(x => x[0].transcript).join("");
+      showInterim(committed + sessionText);
+    };
+
+    rec.onerror = e => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        holding = false;
+        listening = false;
+        mic.classList.remove("on");
+        setStatus("⚠ マイクが許可されていません。ブラウザやiPhoneの設定でマイクを許可してください");
+      } else if (e.error !== "no-speech" && e.error !== "aborted") {
+        setStatus("⚠ 音声認識エラー: " + e.error);
+      }
+    };
+
+    rec.onend = () => {
+      committed += sessionText;
+      sessionText = "";
+      listening = false;
+
+      if (holding && !statusEl.textContent.startsWith("⚠")) {
+        try {
+          rec.lang = targetSpeechLang();
+          rec.start();
+          listening = true;
+          return;
+        } catch (_) {
+          holding = false;
+        }
+      }
+
+      mic.classList.remove("on");
+      const text = committed.trim();
+      committed = "";
+      if (interimEl) { interimEl.remove(); interimEl = null; }
+
+      if (text && inSetup()) {
+        $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
+        setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
+      } else if (text) {
+        sendMessage(text);
+      } else if (!statusEl.textContent.startsWith("⚠")) {
+        setStatus(IDLE_TEXT);
+      }
+    };
+  }
+  rec.lang = targetSpeechLang();
+  return rec;
+}
+
 function showInterim(t) {
-  if (inSetup()) { setStatus("👂 " + (t || "…")); return; }   // 入力中は状態欄に途中経過を表示
+  if (inSetup()) { setStatus("👂 " + (t || "…")); return; }
   if (!interimEl) interimEl = addMsg("user interim", "");
   interimEl.textContent = t || "…";
   log.scrollTop = log.scrollHeight;
 }
 
-let ttsUnlocked = false;
+function beginRecognitionNow() {
+  if (!holding) return;
+  const r = getRecognizer();
+  if (!r) return;
+  if (listening) return;
+  committed = "";
+  sessionText = "";
+  try {
+    r.start();
+    listening = true;
+  } catch (e) {
+    if (e.name !== "InvalidStateError") {
+      setStatus("⚠ " + e.message);
+    }
+  }
+}
+
 function startListening() {
   if (holding) return;
+  if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+
   if (synth && !ttsUnlocked) {
     populateVoices();
     synth.speak(new SpeechSynthesisUtterance(""));
     ttsUnlocked = true;
   }
+
+  const wasSpeaking = Boolean(synth && (synth.speaking || synth.pending));
   stopSpeaking();
   abortRequest();
+
   holding = true;
   mic.classList.add("on");
   setStatus("👂 聞いています…（離すと送信）");
+
   if (!SR) return;
-  if (listening) return;
-  committed = ""; sessionText = "";
-  rec = newRecognizer();
-  try { rec.start(); listening = true; } catch (e) { setStatus("⚠ " + e.message); }
-}
-function stopListening() {
-  if (!holding) return;
-  holding = false;
-  if (!SR) { mic.classList.remove("on"); setStatus(IDLE_TEXT); return; }
-  if (rec && listening) rec.stop();
-  else { mic.classList.remove("on"); setStatus(IDLE_TEXT); }
+
+  if (wasSpeaking) {
+    startTimer = setTimeout(() => {
+      startTimer = null;
+      beginRecognitionNow();
+    }, 60);
+  } else {
+    beginRecognitionNow();
+  }
 }
 
-mic.addEventListener("pointerdown", e => { e.preventDefault(); mic.setPointerCapture?.(e.pointerId); startListening(); });
+function stopListening() {
+  if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+  if (!holding) return;
+  holding = false;
+
+  if (!SR) {
+    mic.classList.remove("on");
+    setStatus(IDLE_TEXT);
+    return;
+  }
+
+  if (rec && listening) {
+    try { rec.stop(); } catch (_) {}
+  } else {
+    mic.classList.remove("on");
+    setStatus(IDLE_TEXT);
+  }
+}
+
+mic.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  try { mic.setPointerCapture?.(e.pointerId); } catch (_) {}
+  startListening();
+});
 mic.addEventListener("pointerup", stopListening);
 mic.addEventListener("pointercancel", stopListening);
 mic.addEventListener("contextmenu", e => e.preventDefault());
+
 const inField = el => el && (el.tagName === "INPUT" && el.type === "text" || el.tagName === "TEXTAREA");
 document.addEventListener("keydown", e => {
   if (e.code !== "Space" || inField(document.activeElement)) return;
@@ -434,7 +502,7 @@ async function callViaGas(model, nextHistory, signal) {
 async function sendMessage(text, opts = {}) {
   abortRequest();
   const nextHistory = [...history, { role: "user", parts: [{ text }] }];
-  if (!opts.hidden) addMsg("user", text);   // 開始の合図などは画面に出さない
+  if (!opts.hidden) addMsg("user", text);
   const waiting = addMsg("model", "考え中…");
   setStatus("💭 考え中…");
   const ctrl = new AbortController();
@@ -493,7 +561,7 @@ $("form").addEventListener("submit", e => {
   sendMessage(t);
 });
 $("clear").addEventListener("click", () => {
-  if (isEnglish()) { showSetup(); return; }   // 英会話モードではシチュエーション入力に戻る
+  if (isEnglish()) { showSetup(); return; }
   stopSpeaking(); abortRequest(); history = []; log.innerHTML = ""; setStatus(IDLE_TEXT);
 });
 $("speakOn").addEventListener("change", () => { if (!$("speakOn").checked) stopSpeaking(); });
@@ -505,6 +573,7 @@ if (!SR) {
   setStatus(IDLE_TEXT);
   $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "押したまま話して、話し終わったら離してください";
 }
+
 // ---------- 英会話：シチュエーション入力画面 ----------
 function showSetup() {
   stopSpeaking(); abortRequest();
@@ -527,7 +596,7 @@ function startPractice() {
   $("scenarioText").textContent = "🎬 " + (currentSituation || "自由な雑談");
   $("scenarioBar").style.display = "flex";
   if (currentSituation) {
-    sendMessage(KICKOFF, { hidden: true });   // 相手役から話しかけてもらう
+    sendMessage(KICKOFF, { hidden: true });
   } else {
     addMsg("model", LANG_CONFIG["en-US"].greeting);
     speak(LANG_CONFIG["en-US"].greeting);
@@ -537,7 +606,6 @@ $("presets").addEventListener("click", e => {
   if (e.target.tagName === "BUTTON") $("situation").value = e.target.textContent;
 });
 $("startBtn").addEventListener("click", () => {
-  // iPhoneで読み上げを有効にするため、ボタン操作の中で一度だけ空の読み上げを行う
   if (synth && !ttsUnlocked) { populateVoices(); synth.speak(new SpeechSynthesisUtterance("")); ttsUnlocked = true; }
   startPractice();
 });
@@ -550,7 +618,7 @@ $("lang").addEventListener("change", () => {
   populateVoices();
   history = [];
   log.innerHTML = "";
-  $("lang").blur();   // スペースキーがメニューに取られないように
+  $("lang").blur();
   if (isEnglish()) { showSetup(); return; }
   practiceStarted = false;
   document.body.classList.remove("setup-mode");
@@ -564,3 +632,6 @@ else addMsg("model", LANG_CONFIG[getLang()].greeting);
 </script>
 </body>
 </html>
+```[cite: 1]
+
+もし iPhone で長押し中に指が離れたと判定されやすい場合は、タッチ操作時だけタップ開始・タップ終了にする形にも調整できます。お気軽にお知らせください。
