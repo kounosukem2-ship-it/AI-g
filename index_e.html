@@ -16,10 +16,29 @@
   header button { cursor: pointer; }
   header label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
   #log { flex: 1; overflow-y: auto; padding: 12px; }
+
+  /* 英会話：シチュエーション設定 */
+  #setup { display: none; flex: 1; overflow-y: auto; padding: 16px; }
+  #setup .card { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #ddd; border-radius: 12px; padding: 16px; }
+  #setup h2 { font-size: 16px; margin: 0 0 6px; }
+  #setup p { font-size: 13px; color: #666; margin: 0 0 10px; line-height: 1.6; }
+  #situation { width: 100%; min-height: 70px; padding: 8px; font-size: 15px; border-radius: 8px; border: 1px solid #ccc;
+               font-family: inherit; resize: vertical; }
+  #presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; }
+  #presets button { font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid #1a73e8; background: #eef4fe;
+                    color: #1a73e8; cursor: pointer; }
+  #startBtn { width: 100%; padding: 12px; font-size: 16px; background: #1a73e8; color: #fff; border: none; border-radius: 8px; cursor: pointer; }
+  #scenarioBar { display: none; background: #fff8e1; border-bottom: 1px solid #f0e0a0; padding: 6px 12px; font-size: 13px;
+                 align-items: center; gap: 8px; }
+  #scenarioBar span { flex: 1; }
+  #scenarioBar button { font-size: 12px; padding: 3px 8px; border-radius: 6px; border: 1px solid #c9a800; background: #fff; cursor: pointer; }
+  body.setup-mode #log, body.setup-mode #form { display: none; }
+  body.setup-mode #setup { display: block; }
   .msg { max-width: 85%; margin: 6px 0; padding: 9px 13px; border-radius: 12px; line-height: 1.6;
          white-space: pre-wrap; word-wrap: break-word; }
   .user { background: #1a73e8; color: #fff; margin-left: auto; border-bottom-right-radius: 2px; }
   .model { background: #fff; border: 1px solid #ddd; border-bottom-left-radius: 2px; }
+  .translation { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #d8dee6; color: #374151; font-size: 14px; }
   .error { background: #fde8e8; color: #b00020; border: 1px solid #f5c2c2; }
   .interim { opacity: .6; font-style: italic; }
   .note { font-size: 11px; color: #888; margin-top: 4px; }
@@ -69,6 +88,30 @@
   <button id="clear" type="button">リセット</button>
 </header>
 
+<div id="scenarioBar">
+  <span id="scenarioText"></span>
+  <button id="changeScene" type="button">シチュエーション変更</button>
+</div>
+
+<div id="setup">
+  <div class="card">
+    <h2>🎬 練習したいシチュエーションを日本語で入力</h2>
+    <p>例：「カフェでコーヒーを注文する。店員さんは少し早口」など。役柄や相手の性格を書いてもOKです。<br>
+       🎤ボタン（スペースキー）を押しながら日本語で話して入力することもできます。空欄なら自由な雑談になります。</p>
+    <textarea id="situation" placeholder="例：海外の展示会で、来場したお客様に自社製品を紹介する"></textarea>
+    <div id="presets">
+      <button type="button">カフェで注文する</button>
+      <button type="button">ホテルのチェックイン</button>
+      <button type="button">空港の入国審査</button>
+      <button type="button">道に迷った外国人観光客を案内する</button>
+      <button type="button">海外の展示会でお客様に製品を紹介する</button>
+      <button type="button">海外の取引先とオンライン会議の前に雑談する</button>
+      <button type="button">英語の面接を受ける</button>
+    </div>
+    <button id="startBtn" type="button">▶ 英会話の練習をスタート</button>
+  </div>
+</div>
+
 <div id="log"></div>
 
 <div id="voice">
@@ -107,6 +150,34 @@ const LANG_CONFIG = {
 };
 const getLang = () => $("lang").value;
 const isEnglish = () => getLang().startsWith("en");
+
+// ---------- 英会話：シチュエーション ----------
+let practiceStarted = false;   // 英語モードで練習が始まっているか
+let currentSituation = "";
+const inSetup = () => isEnglish() && !practiceStarted;   // シチュエーション入力中か
+const KICKOFF = "(The role-play starts now. Please say your first line.)";
+
+// 英会話の短押し表示ステップ：0=次の一言待ち / 1=英語表示済み(次は日本語訳) / 2=日本語訳も表示済み(次は次の英語)
+let enTapStep = 0;
+let lastEnglishMsgEl = null;
+let lastEnglishText = "";
+
+function resetEnTapFlow() {
+  enTapStep = 0;
+  lastEnglishMsgEl = null;
+  lastEnglishText = "";
+}
+
+function buildPrompt() {
+  const base = LANG_CONFIG[getLang()].prompt;
+  if (!isEnglish() || !currentSituation) return base;
+  return base +
+    "\n\nROLE-PLAY: The learner described the practice situation in Japanese as follows: 「" + currentSituation + "」. " +
+    "Act out this situation realistically. Play the other person in the scene (for example the barista, hotel clerk, " +
+    "immigration officer, customer, interviewer, or colleague) and stay in character. " +
+    "Use expressions a native speaker would really use in that situation. " +
+    "Speak first with a natural opening line that fits the scene, without explaining the setup.";
+}
 const FALLBACK_MODELS = ["gemini-flash-lite-latest", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"];
 
 const $ = id => document.getElementById(id);
@@ -123,9 +194,25 @@ function addMsg(role, text) {
   log.scrollTop = log.scrollHeight;
   return d;
 }
+function appendTranslationToMsg(msgEl, jaText) {
+  if (!msgEl) return;
+  let tr = msgEl.querySelector(".translation");
+  if (!tr) {
+    tr = document.createElement("div");
+    tr.className = "translation";
+    msgEl.appendChild(tr);
+  }
+  tr.textContent = "🇯🇵 " + jaText;
+  log.scrollTop = log.scrollHeight;
+}
 function setStatus(s) { statusEl.textContent = s; }
 const isTouch = matchMedia("(pointer: coarse)").matches;
 const IDLE_TEXT = isTouch ? "🎤ボタンを押している間だけ聞き取ります" : "スペースキー（または🎤）を押している間だけ聞き取ります";
+const EN_PRACTICE_IDLE_TEXT = "スペース：ポンで英語→下に和訳 / 長押しで話す（または🎤）";
+
+function currentIdleText() {
+  return (isEnglish() && !inSetup()) ? EN_PRACTICE_IDLE_TEXT : IDLE_TEXT;
+}
 
 // ---------- 読み上げ（音声合成・声の選択） ----------
 const synth = window.speechSynthesis;
@@ -144,7 +231,6 @@ function classifyVoice(v) {
 function populateVoices() {
   if (!synth) return;
   const all = synth.getVoices() || [];
-  // 選んだ言語の声だけを候補にする（英語は米国→英国→その他の英語の順）
   if (isEnglish()) {
     jaVoices = [
       ...all.filter(v => /^en(-|_)US/i.test(v.lang)),
@@ -202,7 +288,6 @@ function resolveVoiceAndPitch() {
     return { voice: m, pitch: isFallbackPitch ? 0.78 : 0.95 };
   }
 
-  // 自動：自然な声を優先（Edgeの "Natural"、Chromeの "Google US English"、Mac/iPhoneの Samantha など）
   const autoVoice = isEnglish()
     ? (jaVoices.find(v => /Natural/i.test(v.name))
        || jaVoices.find(v => /Google US English/i.test(v.name))
@@ -217,12 +302,11 @@ function toSpeech(t) {
 }
 
 function speak(text) {
-  if (!synth || !$("speakOn").checked) { setStatus(IDLE_TEXT); return; }
+  if (!synth || !$("speakOn").checked) { setStatus(currentIdleText()); return; }
   stopSpeaking();
   const token = ++speakToken;
-  // 文ごとに区切って読む（英語はピリオドでも区切る）
   const parts = toSpeech(text).split(/(?<=[。！？!?.\n])\s+|(?<=[。！？\n])/).map(s => s.trim()).filter(Boolean);
-  if (!parts.length) { setStatus(IDLE_TEXT); return; }
+  if (!parts.length) { setStatus(currentIdleText()); return; }
   const { voice, pitch } = resolveVoiceAndPitch();
   const rate = parseFloat($("rate").value);
 
@@ -235,7 +319,7 @@ function speak(text) {
     u.pitch = pitch;
     if (i === parts.length - 1) {
       u.onend = u.onerror = () => {
-        if (token === speakToken && !listening) setStatus(IDLE_TEXT);
+        if (token === speakToken && !listening) setStatus(currentIdleText());
       };
     }
     synth.speak(u);
@@ -255,89 +339,159 @@ voiceDetailSel.addEventListener("change", () => {
   stopSpeaking();
 });
 
-// ---------- 聞き取り（音声認識） ----------
+// ---------- 聞き取り（音声認識：2回目以降も安定させる版） ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, holding = false, committed = "", sessionText = "", interimEl = null;
+let startTimer = null, ttsUnlocked = false;
 
-function newRecognizer() {
+function targetSpeechLang() {
+  return inSetup() ? "ja-JP" : getLang();
+}
+
+function createRecognizer() {
+  if (!SR) return null;
   const r = new SR();
-  r.lang = getLang();   // 英語モードでは英語として聞き取る（カタカナにならない）
+  r.lang = targetSpeechLang();
   r.interimResults = true;
   r.continuous = false;
+
+  r.onstart = () => {
+    listening = true;
+  };
+
   r.onresult = e => {
     sessionText = Array.from(e.results).map(x => x[0].transcript).join("");
     showInterim(committed + sessionText);
   };
+
   r.onerror = e => {
+    listening = false;
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       holding = false;
-      setStatus("⚠ マイクが許可されていません。ブラウザの設定でマイクを許可してください");
+      mic.classList.remove("on");
+      setStatus("⚠ マイクが許可されていません。ブラウザやiPhoneの設定でマイクを許可してください");
     } else if (e.error !== "no-speech" && e.error !== "aborted") {
       setStatus("⚠ 音声認識エラー: " + e.error);
     }
   };
+
   r.onend = () => {
-    committed += sessionText; sessionText = "";
-    if (holding) { try { r.start(); return; } catch (e) {} }
+    committed += sessionText;
+    sessionText = "";
     listening = false;
+    holding = false;
+    rec = null;
+
     mic.classList.remove("on");
     const text = committed.trim();
     committed = "";
     if (interimEl) { interimEl.remove(); interimEl = null; }
-    if (text) sendMessage(text);
-    else if (!statusEl.textContent.startsWith("⚠")) setStatus(IDLE_TEXT);
+
+    if (text && inSetup()) {
+      $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
+      setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
+    } else if (text) {
+      sendMessage(text);
+    } else if (!statusEl.textContent.startsWith("⚠")) {
+      setStatus(currentIdleText());
+    }
   };
+
   return r;
 }
+
 function showInterim(t) {
+  if (inSetup()) { setStatus("👂 " + (t || "…")); return; }
   if (!interimEl) interimEl = addMsg("user interim", "");
   interimEl.textContent = t || "…";
   log.scrollTop = log.scrollHeight;
 }
 
-let ttsUnlocked = false;
+function beginRecognitionNow() {
+  if (!holding) return;
+  if (rec) {
+    try { rec.abort(); } catch (_) {}
+    rec = null;
+  }
+  const r = createRecognizer();
+  if (!r) return;
+  rec = r;
+  committed = "";
+  sessionText = "";
+  listening = false;
+  try {
+    r.start();
+  } catch (e) {
+    holding = false;
+    mic.classList.remove("on");
+    setStatus("⚠ " + e.message);
+  }
+}
+
 function startListening() {
-  if (holding) return;
+  if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+  if (holding || listening) return;
+
   if (synth && !ttsUnlocked) {
     populateVoices();
     synth.speak(new SpeechSynthesisUtterance(""));
     ttsUnlocked = true;
   }
+
+  const wasSpeaking = Boolean(synth && (synth.speaking || synth.pending));
   stopSpeaking();
   abortRequest();
+
   holding = true;
   mic.classList.add("on");
   setStatus("👂 聞いています…（離すと送信）");
+
   if (!SR) return;
-  if (listening) return;
-  committed = ""; sessionText = "";
-  rec = newRecognizer();
-  try { rec.start(); listening = true; } catch (e) { setStatus("⚠ " + e.message); }
-}
-function stopListening() {
-  if (!holding) return;
-  holding = false;
-  if (!SR) { mic.classList.remove("on"); setStatus(IDLE_TEXT); return; }
-  if (rec && listening) rec.stop();
-  else { mic.classList.remove("on"); setStatus(IDLE_TEXT); }
+
+  if (wasSpeaking) {
+    startTimer = setTimeout(() => {
+      startTimer = null;
+      beginRecognitionNow();
+    }, 60);
+  } else {
+    beginRecognitionNow();
+  }
 }
 
-mic.addEventListener("pointerdown", e => { e.preventDefault(); mic.setPointerCapture?.(e.pointerId); startListening(); });
+function stopListening() {
+  if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+  holding = false;
+
+  if (!SR) {
+    mic.classList.remove("on");
+    setStatus(currentIdleText());
+    return;
+  }
+
+  if (rec) {
+    try {
+      rec.stop();
+    } catch (_) {
+      listening = false;
+      rec = null;
+      mic.classList.remove("on");
+      setStatus(currentIdleText());
+    }
+  } else {
+    listening = false;
+    mic.classList.remove("on");
+    setStatus(currentIdleText());
+  }
+}
+
+mic.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  try { mic.setPointerCapture?.(e.pointerId); } catch (_) {}
+  startListening();
+});
 mic.addEventListener("pointerup", stopListening);
 mic.addEventListener("pointercancel", stopListening);
 mic.addEventListener("contextmenu", e => e.preventDefault());
-const inField = el => el && (el.tagName === "INPUT" && el.type === "text" || el.tagName === "TEXTAREA");
-document.addEventListener("keydown", e => {
-  if (e.code !== "Space" || inField(document.activeElement)) return;
-  e.preventDefault();
-  if (!e.repeat) startListening();
-});
-document.addEventListener("keyup", e => {
-  if (e.code !== "Space" || inField(document.activeElement)) return;
-  e.preventDefault();
-  stopListening();
-});
-window.addEventListener("blur", stopListening);
 
 // ---------- GAS 経由で Gemini へ送信（1回送信・軽量） ----------
 let currentAbort = null;
@@ -345,7 +499,7 @@ function abortRequest() {
   if (currentAbort) { currentAbort.abort(); currentAbort = null; }
 }
 
-async function callViaGas(model, nextHistory, signal) {
+async function callViaGasWithPrompt(model, nextHistory, systemInstruction, signal) {
   const res = await fetch(GAS_WEBAPP_URL, {
     method: "POST",
     signal,
@@ -353,7 +507,7 @@ async function callViaGas(model, nextHistory, signal) {
     body: JSON.stringify({
       model,
       history: nextHistory,
-      systemInstruction: LANG_CONFIG[getLang()].prompt
+      systemInstruction
     })
   });
   const json = await res.json().catch(() => ({}));
@@ -365,33 +519,40 @@ async function callViaGas(model, nextHistory, signal) {
   return json.reply || "（応答が空でした）";
 }
 
-async function sendMessage(text) {
+async function callViaGas(model, nextHistory, signal) {
+  return callViaGasWithPrompt(model, nextHistory, buildPrompt(), signal);
+}
+
+async function requestWithFallback(buildNextHistory, systemInstruction, ctrl) {
+  const models = [modelSel.value, ...FALLBACK_MODELS.filter(m => m !== modelSel.value)];
+  let reply = "", used = null, lastErr = null;
+  for (const m of models) {
+    try {
+      reply = await callViaGasWithPrompt(m, buildNextHistory(), systemInstruction, ctrl.signal);
+      used = m;
+      break;
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      lastErr = err;
+      if (![503, 429, 404, 500].includes(err.status)) throw err;
+    }
+  }
+  if (!used) throw lastErr || new Error("応答を取得できませんでした。");
+  if (ctrl.signal.aborted) throw new DOMException("aborted", "AbortError");
+  return { reply, used };
+}
+
+async function sendMessage(text, opts = {}) {
   abortRequest();
   const nextHistory = [...history, { role: "user", parts: [{ text }] }];
-  addMsg("user", text);
+  if (!opts.hidden) addMsg("user", text);
   const waiting = addMsg("model", "考え中…");
   setStatus("💭 考え中…");
   const ctrl = new AbortController();
   currentAbort = ctrl;
 
   try {
-    const models = [modelSel.value, ...FALLBACK_MODELS.filter(m => m !== modelSel.value)];
-    let reply = "", used = null, lastErr = null;
-
-    for (const m of models) {
-      try {
-        reply = await callViaGas(m, nextHistory, ctrl.signal);
-        used = m;
-        break;
-      } catch (err) {
-        if (err.name === "AbortError") throw err;
-        lastErr = err;
-        if (![503, 429, 404, 500].includes(err.status)) throw err;
-      }
-    }
-
-    if (!used) throw lastErr || new Error("応答を取得できませんでした。");
-    if (ctrl.signal.aborted) throw new DOMException("aborted", "AbortError");
+    const { reply, used } = await requestWithFallback(() => nextHistory, buildPrompt(), ctrl);
 
     history = [...nextHistory, { role: "model", parts: [{ text: reply }] }];
     waiting.textContent = reply;
@@ -402,6 +563,13 @@ async function sendMessage(text) {
       waiting.appendChild(n);
     }
     log.scrollTop = log.scrollHeight;
+
+    if (isEnglish() && !inSetup()) {
+      lastEnglishMsgEl = waiting;
+      lastEnglishText = reply;
+      enTapStep = 1;
+    }
+
     if (!holding) speak(reply);
   } catch (e) {
     if (e.name === "AbortError") {
@@ -410,12 +578,126 @@ async function sendMessage(text) {
     } else {
       waiting.className = "msg error";
       waiting.textContent = "エラー: " + e.message;
-      if (!holding) setStatus(IDLE_TEXT);
+      if (!holding) setStatus(currentIdleText());
     }
   } finally {
     if (currentAbort === ctrl) currentAbort = null;
   }
 }
+
+// ---------- 英会話：スペース短押し（英語表示 → 下に和訳表示） ----------
+async function triggerEnglishShortTap() {
+  if (!isEnglish() || inSetup() || holding || listening) return;
+
+  if (synth && !ttsUnlocked) {
+    populateVoices();
+    synth.speak(new SpeechSynthesisUtterance(""));
+    ttsUnlocked = true;
+  }
+
+  // ステップ1：直前の英語の下に日本語翻訳を表示する
+  if (enTapStep === 1 && lastEnglishText && lastEnglishMsgEl) {
+    abortRequest();
+    stopSpeaking();
+    setStatus("🌐 日本語訳を作成中…");
+    const ctrl = new AbortController();
+    currentAbort = ctrl;
+    const translatePrompt =
+      "You are a concise Japanese translator. Translate the given English conversation line into natural, " +
+      "easy-to-understand Japanese. Output ONLY the Japanese translation without quotes, notes, or markdown.";
+    const trHistory = [{ role: "user", parts: [{ text: lastEnglishText }] }];
+
+    try {
+      const { reply: jaText } = await requestWithFallback(() => trHistory, translatePrompt, ctrl);
+      appendTranslationToMsg(lastEnglishMsgEl, jaText.trim());
+      enTapStep = 2;
+      setStatus(currentIdleText());
+    } catch (e) {
+      if (e.name === "AbortError") {
+        setStatus(currentIdleText());
+      } else {
+        appendTranslationToMsg(lastEnglishMsgEl, "（翻訳エラー: " + e.message + "）");
+        enTapStep = 2;
+        setStatus(currentIdleText());
+      }
+    } finally {
+      if (currentAbort === ctrl) currentAbort = null;
+    }
+    return;
+  }
+
+  // ステップ0 または ステップ2：次の英語フレーズ／発言を表示する
+  const promptText = history.length === 0
+    ? KICKOFF
+    : "(Please say the next natural English line or conversation prompt for this practice scene.)";
+  enTapStep = 0;
+  await sendMessage(promptText, { hidden: true });
+}
+
+// スペースキーの短押し／長押し判定（英会話練習中は短押し＝英語→和訳、長押し＝音声入力）
+const LONG_PRESS_MS = 350;
+let spaceHoldTimer = null;
+let spaceLongTriggered = false;
+let spaceKeyDownActive = false;
+
+const inField = el => el && (el.tagName === "INPUT" && el.type === "text" || el.tagName === "TEXTAREA");
+
+document.addEventListener("keydown", e => {
+  if (e.code !== "Space" || inField(document.activeElement)) return;
+  e.preventDefault();
+  if (e.repeat || spaceKeyDownActive) return;
+
+  spaceKeyDownActive = true;
+  spaceLongTriggered = false;
+
+  if (!isEnglish() || inSetup()) {
+    startListening();
+    return;
+  }
+
+  spaceHoldTimer = setTimeout(() => {
+    spaceHoldTimer = null;
+    spaceLongTriggered = true;
+    startListening();
+  }, LONG_PRESS_MS);
+});
+
+document.addEventListener("keyup", e => {
+  if (e.code !== "Space" || inField(document.activeElement)) return;
+  e.preventDefault();
+
+  const wasActive = spaceKeyDownActive;
+  spaceKeyDownActive = false;
+
+  if (spaceHoldTimer) {
+    clearTimeout(spaceHoldTimer);
+    spaceHoldTimer = null;
+  }
+
+  if (!wasActive) return;
+
+  if (!isEnglish() || inSetup()) {
+    stopListening();
+    return;
+  }
+
+  if (spaceLongTriggered) {
+    spaceLongTriggered = false;
+    stopListening();
+  } else {
+    triggerEnglishShortTap();
+  }
+});
+
+window.addEventListener("blur", () => {
+  if (spaceHoldTimer) {
+    clearTimeout(spaceHoldTimer);
+    spaceHoldTimer = null;
+  }
+  spaceKeyDownActive = false;
+  spaceLongTriggered = false;
+  stopListening();
+});
 
 $("form").addEventListener("submit", e => {
   e.preventDefault();
@@ -426,29 +708,79 @@ $("form").addEventListener("submit", e => {
   stopSpeaking();
   sendMessage(t);
 });
-$("clear").addEventListener("click", () => { stopSpeaking(); abortRequest(); history = []; log.innerHTML = ""; setStatus(IDLE_TEXT); });
+$("clear").addEventListener("click", () => {
+  if (isEnglish()) { showSetup(); return; }
+  stopSpeaking(); abortRequest(); history = []; log.innerHTML = ""; setStatus(currentIdleText());
+});
 $("speakOn").addEventListener("change", () => { if (!$("speakOn").checked) stopSpeaking(); });
 
 if (!SR) {
   setStatus("⚠ このブラウザは音声認識に対応していません（文字入力は使えます）");
   $("hint").textContent = "PCはChrome／Edge、iPhoneはSafariでお使いください";
 } else {
-  setStatus(IDLE_TEXT);
-  $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "押したまま話して、話し終わったら離してください";
+  setStatus(currentIdleText());
+  $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "英会話中：スペース短押しで英語→下に和訳 / 長押しで話す";
 }
-// 言語を切り替えたら：声の一覧を作り直し、会話をリセットして、その言語であいさつ
+
+// ---------- 英会話：シチュエーション入力画面 ----------
+function showSetup() {
+  stopSpeaking(); abortRequest();
+  resetEnTapFlow();
+  practiceStarted = false;
+  history = [];
+  log.innerHTML = "";
+  $("situation").value = currentSituation;
+  $("scenarioBar").style.display = "none";
+  document.body.classList.add("setup-mode");
+  setStatus(isTouch ? "シチュエーションを入力して、スタートを押してください"
+                    : "シチュエーションを入力（スペースキー長押し／🎤で日本語の音声入力も可）");
+}
+function startPractice() {
+  currentSituation = $("situation").value.trim();
+  practiceStarted = true;
+  resetEnTapFlow();
+  history = [];
+  log.innerHTML = "";
+  document.body.classList.remove("setup-mode");
+  $("situation").blur();
+  $("scenarioText").textContent = "🎬 " + (currentSituation || "自由な雑談");
+  $("scenarioBar").style.display = "flex";
+  setStatus(currentIdleText());
+  if ($("hint") && SR) {
+    $("hint").textContent = "英会話中：スペース短押しで英語→下に和訳 / 長押しで話す";
+  }
+}
+$("presets").addEventListener("click", e => {
+  if (e.target.tagName === "BUTTON") $("situation").value = e.target.textContent;
+});
+$("startBtn").addEventListener("click", () => {
+  if (synth && !ttsUnlocked) { populateVoices(); synth.speak(new SpeechSynthesisUtterance("")); ttsUnlocked = true; }
+  startPractice();
+});
+$("changeScene").addEventListener("click", showSetup);
+
+// 言語を切り替えたら：声の一覧を作り直し、日本語はあいさつ、英語はシチュエーション入力へ
 $("lang").addEventListener("change", () => {
   stopSpeaking(); abortRequest();
+  resetEnTapFlow();
   voiceDetailSel.value = "";
   populateVoices();
   history = [];
   log.innerHTML = "";
+  $("lang").blur();
+  if (isEnglish()) { showSetup(); return; }
+  practiceStarted = false;
+  document.body.classList.remove("setup-mode");
+  $("scenarioBar").style.display = "none";
   addMsg("model", LANG_CONFIG[getLang()].greeting);
-  setStatus(IDLE_TEXT);
-  $("lang").blur();   // スペースキーがメニューに取られないように
+  setStatus(currentIdleText());
+  if ($("hint") && SR) {
+    $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "押したまま話して、話し終わったら離してください";
+  }
 });
 
-addMsg("model", LANG_CONFIG[getLang()].greeting);
+if (isEnglish()) showSetup();
+else addMsg("model", LANG_CONFIG[getLang()].greeting);
 </script>
 </body>
 </html>
