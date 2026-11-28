@@ -159,9 +159,9 @@ const inSetup = () => isEnglish() && !practiceStarted;
 const KICKOFF = "(The role-play starts now. Please say your first line.)";
 
 // enTapStage:
-// 0 = 先方が話しかけた直後（英語は非表示）→ 1回目のポンで英語表示＋再読み上げ
-// 1 = 英語表示済み → 2回目のポンで下に日本語訳表示＋英語再読み上げ
-// 2 = 和訳表示済み（長押しで返答すると次のターンへ）
+// 0 = 先方が話しかけた直後（英語・和訳ともに未表示）
+// 1 = 「n」1回目：英語表示＋リピート済み（和訳はまだ未表示）
+// 2 = 「n」2回目：和訳表示＋リピート済み（または長押し時に両方表示済み）
 let enTapStage = 0;
 let currentTurnMsgEl = null;
 let currentTurnEnglish = "";
@@ -222,8 +222,8 @@ function renderEnglishTurnMessage(msgEl, englishText, noteText, translationText)
 }
 function setStatus(s) { statusEl.textContent = s; }
 const isTouch = matchMedia("(pointer: coarse)").matches;
-const IDLE_TEXT = isTouch ? "🎤ボタンを押している間だけ聞き取ります" : "スペースキー（または🎤）を押している間だけ聞き取ります";
-const EN_PRACTICE_IDLE_TEXT = "ポン1回目：英語表示＆再読み上げ / ポン2回目：和訳表示＆再読み上げ / 長押し：話す";
+const IDLE_TEXT = isTouch ? "🎤ボタンを押している間だけ聞き取ります" : "スペース長押しで話す";
+const EN_PRACTICE_IDLE_TEXT = "スペース長押し：話す（未表示なら英訳＆和訳を表示） / 「n」1回目：英語＋リピート / 「n」2回目：和訳＋リピート";
 
 function currentIdleText() {
   return (isEnglish() && !inSetup()) ? EN_PRACTICE_IDLE_TEXT : IDLE_TEXT;
@@ -325,7 +325,7 @@ function speak(text) {
   const { voice, pitch } = resolveVoiceAndPitch();
   const rate = parseFloat($("rate").value);
 
-  setStatus("🔊 話しています…（長押しで遮って話せます）");
+  setStatus("🔊 話しています…（スペース長押しで遮って話せます）");
   parts.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p);
     u.lang = getLang();
@@ -406,7 +406,7 @@ function createRecognizer() {
       $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
       setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
     } else if (text) {
-      sendMessage(text);
+      sendMessage(text, { hideEnglishInitially: isEnglish() && !inSetup() });
     } else if (!statusEl.textContent.startsWith("⚠")) {
       setStatus(currentIdleText());
     }
@@ -443,6 +443,41 @@ function beginRecognitionNow() {
   }
 }
 
+async function ensureTranslationLoaded() {
+  if (!currentTurnEnglish || currentTurnTranslation) return;
+  const translatePrompt =
+    "You are a concise Japanese translator. Translate the given English conversation line into natural, " +
+    "easy-to-understand Japanese. Output ONLY the Japanese translation without quotes, notes, or markdown.";
+  const trHistory = [{ role: "user", parts: [{ text: currentTurnEnglish }] }];
+  const models = [modelSel.value, ...FALLBACK_MODELS.filter(m => m !== modelSel.value)];
+  for (const m of models) {
+    try {
+      const jaText = await callViaGasWithPrompt(m, trHistory, translatePrompt, undefined);
+      currentTurnTranslation = jaText.trim();
+      return;
+    } catch (_) {}
+  }
+  currentTurnTranslation = "（翻訳を取得できませんでした）";
+}
+
+// 長押しでこっちが話しだしたとき、直前の英会話の英語と日本語を表示（リピートはしない）
+async function revealPreviousEnglishAndJapaneseOnSpeak() {
+  if (!isEnglish() || inSetup()) return;
+  if (!currentTurnEnglish || !currentTurnMsgEl) return;
+  if (enTapStage >= 2 && currentTurnTranslation) return;
+
+  if (!currentTurnTranslation) {
+    await ensureTranslationLoaded();
+  }
+  renderEnglishTurnMessage(
+    currentTurnMsgEl,
+    currentTurnEnglish,
+    currentTurnNote,
+    currentTurnTranslation
+  );
+  enTapStage = 2;
+}
+
 function startListening() {
   if (startTimer) { clearTimeout(startTimer); startTimer = null; }
   if (holding || listening) return;
@@ -453,7 +488,6 @@ function startListening() {
     ttsUnlocked = true;
   }
 
-  const wasSpeaking = Boolean(synth && (synth.speaking || synth.pending));
   stopSpeaking();
   abortRequest();
 
@@ -461,16 +495,16 @@ function startListening() {
   mic.classList.add("on");
   setStatus("👂 聞いています…（離すと送信）");
 
+  if (isEnglish() && !inSetup()) {
+    revealPreviousEnglishAndJapaneseOnSpeak();
+  }
+
   if (!SR) return;
 
-  if (wasSpeaking) {
-    startTimer = setTimeout(() => {
-      startTimer = null;
-      beginRecognitionNow();
-    }, 60);
-  } else {
+  startTimer = setTimeout(() => {
+    startTimer = null;
     beginRecognitionNow();
-  }
+  }, 40);
 }
 
 function stopListening() {
@@ -619,8 +653,8 @@ async function sendMessage(text, opts = {}) {
   }
 }
 
-// ---------- 英会話：スペース短押し（1回目＝英語表示＆再読み上げ / 2回目＝和訳表示＆再読み上げ） ----------
-async function triggerEnglishShortTap() {
+// ---------- 英会話：「n」キー操作（1回目＝英語表示＋リピート / 2回目＝日本語表示＋リピート） ----------
+async function handleNKeyPress() {
   if (!isEnglish() || inSetup() || holding || listening) return;
 
   if (synth && !ttsUnlocked) {
@@ -629,15 +663,9 @@ async function triggerEnglishShortTap() {
     ttsUnlocked = true;
   }
 
-  if (!currentTurnEnglish || !currentTurnMsgEl) {
-    await sendMessage(history.length === 0 ? KICKOFF : "(Please continue the conversation naturally.)", {
-      hidden: true,
-      hideEnglishInitially: true
-    });
-    return;
-  }
+  if (!currentTurnEnglish || !currentTurnMsgEl) return;
 
-  // 1回目のポン：英語を表示し、もう一度同じ英語を話す
+  // 1回目の「n」：英語を表示し、リピート読み上げ
   if (enTapStage === 0) {
     renderEnglishTurnMessage(currentTurnMsgEl, currentTurnEnglish, currentTurnNote, "");
     enTapStage = 1;
@@ -645,7 +673,7 @@ async function triggerEnglishShortTap() {
     return;
   }
 
-  // 2回目のポン：下に日本語訳を表示し、もう一度同じ英語を話す
+  // 2回目の「n」：日本語を表示し、リピート読み上げ
   if (enTapStage === 1) {
     if (!currentTurnTranslation) {
       abortRequest();
@@ -679,77 +707,42 @@ async function triggerEnglishShortTap() {
     );
     enTapStage = 2;
     speak(currentTurnEnglish);
-    return;
-  }
-
-  // すでに和訳まで表示済みの場合は、もう一度同じ英語を読み上げる
-  if (enTapStage === 2) {
-    speak(currentTurnEnglish);
   }
 }
 
-// スペースキーの短押し／長押し判定
-const LONG_PRESS_MS = 350;
-let spaceHoldTimer = null;
-let spaceLongTriggered = false;
-let spaceKeyDownActive = false;
-
+// スペース長押し（自分が話す）＆「n」キー（英語表示＋リピート／日本語表示＋リピート）
+let spaceDownActive = false;
 const inField = el => el && (el.tagName === "INPUT" && el.type === "text" || el.tagName === "TEXTAREA");
 
 document.addEventListener("keydown", e => {
-  if (e.code !== "Space" || inField(document.activeElement)) return;
-  e.preventDefault();
-  if (e.repeat || spaceKeyDownActive) return;
+  if (inField(document.activeElement)) return;
 
-  spaceKeyDownActive = true;
-  spaceLongTriggered = false;
-
-  if (!isEnglish() || inSetup()) {
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (e.repeat || spaceDownActive) return;
+    spaceDownActive = true;
     startListening();
     return;
   }
 
-  spaceHoldTimer = setTimeout(() => {
-    spaceHoldTimer = null;
-    spaceLongTriggered = true;
-    startListening();
-  }, LONG_PRESS_MS);
+  if (!e.repeat && (e.key === "n" || e.key === "N" || e.code === "KeyN")) {
+    if (isEnglish() && !inSetup()) {
+      e.preventDefault();
+      handleNKeyPress();
+    }
+  }
 });
 
 document.addEventListener("keyup", e => {
   if (e.code !== "Space" || inField(document.activeElement)) return;
   e.preventDefault();
-
-  const wasActive = spaceKeyDownActive;
-  spaceKeyDownActive = false;
-
-  if (spaceHoldTimer) {
-    clearTimeout(spaceHoldTimer);
-    spaceHoldTimer = null;
-  }
-
-  if (!wasActive) return;
-
-  if (!isEnglish() || inSetup()) {
-    stopListening();
-    return;
-  }
-
-  if (spaceLongTriggered) {
-    spaceLongTriggered = false;
-    stopListening();
-  } else {
-    triggerEnglishShortTap();
-  }
+  if (!spaceDownActive) return;
+  spaceDownActive = false;
+  stopListening();
 });
 
 window.addEventListener("blur", () => {
-  if (spaceHoldTimer) {
-    clearTimeout(spaceHoldTimer);
-    spaceHoldTimer = null;
-  }
-  spaceKeyDownActive = false;
-  spaceLongTriggered = false;
+  spaceDownActive = false;
   stopListening();
 });
 
@@ -760,7 +753,7 @@ $("form").addEventListener("submit", e => {
   $("text").value = "";
   $("text").blur();
   stopSpeaking();
-  sendMessage(t);
+  sendMessage(t, { hideEnglishInitially: isEnglish() && !inSetup() });
 });
 $("clear").addEventListener("click", () => {
   if (isEnglish()) { showSetup(); return; }
@@ -773,7 +766,7 @@ if (!SR) {
   $("hint").textContent = "PCはChrome／Edge、iPhoneはSafariでお使いください";
 } else {
   setStatus(currentIdleText());
-  $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "ポン1回目：英語表示＆再読み上げ / ポン2回目：和訳表示＆再読み上げ / 長押し：話す";
+  $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "スペース長押し：話す / 「n」1回目：英語＋リピート / 「n」2回目：和訳＋リピート";
 }
 
 // ---------- 英会話：シチュエーション入力画面 ----------
@@ -787,7 +780,7 @@ function showSetup() {
   $("scenarioBar").style.display = "none";
   document.body.classList.add("setup-mode");
   setStatus(isTouch ? "シチュエーションを入力して、スタートを押してください"
-                    : "シチュエーションを入力（スペースキー長押し／🎤で日本語の音声入力も可）");
+                    : "シチュエーションを入力（スペース長押し／🎤で日本語の音声入力も可）");
 }
 function startPractice() {
   currentSituation = $("situation").value.trim();
@@ -800,7 +793,7 @@ function startPractice() {
   $("scenarioText").textContent = "🎬 " + (currentSituation || "自由な雑談");
   $("scenarioBar").style.display = "flex";
   if ($("hint") && SR) {
-    $("hint").textContent = "ポン1回目：英語表示＆再読み上げ / ポン2回目：和訳表示＆再読み上げ / 長押し：話す";
+    $("hint").textContent = "スペース長押し：話す / 「n」1回目：英語＋リピート / 「n」2回目：和訳＋リピート";
   }
   const opener = currentSituation ? KICKOFF : "(Please greet me casually and start a friendly conversation.)";
   sendMessage(opener, { hidden: true, hideEnglishInitially: true });
