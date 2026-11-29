@@ -52,12 +52,12 @@
          transition: transform .1s, background .1s; }
   #mic.on { background: #e53935; transform: scale(1.1); animation: pulse 1s infinite; }
   #voiceControls { display: flex; align-items: center; justify-content: center; gap: 14px; }
-  #nButton { display: none; width: 64px; height: 64px; border-radius: 50%; border: 1px solid #1a73e8;
-             background: #eef4fe; color: #1a73e8; font-size: 23px; font-weight: bold; cursor: pointer;
-             box-shadow: 0 2px 6px rgba(0,0,0,.12); touch-action: manipulation;
-             -webkit-user-select: none; user-select: none; }
-  #nButton:active { background: #d8e7ff; transform: scale(.96); }
-  #nButton[hidden] { display: none !important; }
+  #hintBtn { display: none; min-width: 76px; height: 64px; padding: 0 14px; border-radius: 999px;
+              border: 1px solid #1a73e8; background: #eef4fe; color: #1a73e8; font-size: 15px;
+              font-weight: bold; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.12);
+              touch-action: manipulation; -webkit-user-select: none; user-select: none; white-space: nowrap; }
+  #hintBtn:active { background: #d8e7ff; transform: scale(.96); }
+  #hintBtn[hidden] { display: none !important; }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(229,57,53,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,57,53,0); } }
   #hint { font-size: 12px; color: #888; margin-top: 6px; }
 
@@ -125,8 +125,8 @@
 <div id="voice">
   <div id="status">準備中…</div>
   <div id="voiceControls">
-    <button id="mic" type="button" aria-label="押している間だけ話す">🎤</button>
-    <button id="nButton" type="button" aria-label="相手の英語を表示してリピート" hidden>n</button>
+    <button id="mic" type="button" aria-label="音声入力">🎤</button>
+    <button id="hintBtn" type="button" aria-label="ヒント（英語表示とリピート・和訳）" hidden>ヒント</button>
   </div>
   <div id="hint"></div>
 </div>
@@ -170,8 +170,8 @@ const KICKOFF = "(The role-play starts now. Please say your first line.)";
 
 // enTapStage:
 // 0 = 先方が話しかけた直後（英語・和訳ともに未表示）
-// 1 = 「n」1回目：英語表示＋リピート済み（和訳はまだ未表示）
-// 2 = 「n」2回目：和訳表示＋リピート済み（または長押し時に両方表示済み）
+// 1 = 「ヒント」1回目：英語表示＋リピート済み（和訳はまだ未表示）
+// 2 = 「ヒント」2回目：和訳表示＋リピート済み（または長押し時に両方表示済み）
 let enTapStage = 0;
 let currentTurnMsgEl = null;
 let currentTurnEnglish = "";
@@ -232,8 +232,12 @@ function renderEnglishTurnMessage(msgEl, englishText, noteText, translationText)
 }
 function setStatus(s) { statusEl.textContent = s; }
 const isTouch = matchMedia("(pointer: coarse)").matches;
-const IDLE_TEXT = isTouch ? "🎤ボタンを押している間だけ聞き取ります" : "スペース長押しで話す";
-const EN_PRACTICE_IDLE_TEXT = "スペース長押し：英語で返事 / 「n」1回目：英語表示＋リピート / 2回目：日本語表示＋リピート / 3回目以降：リピート";
+const IDLE_TEXT = isTouch
+  ? "🎤を1回押すと聞き取り開始、もう一度押すと終了"
+  : "スペース長押しで話す";
+const EN_PRACTICE_IDLE_TEXT = isTouch
+  ? "🎤1回目：聞き取り中 / 2回目：終了 / 「ヒント」1回目：英語＋リピート / 2回目：和訳＋リピート"
+  : "スペース長押し：英語で返事 / 「ヒント」or「n」1回目：英語表示＋リピート / 2回目：日本語表示＋リピート / 3回目以降：リピート";
 
 function currentIdleText() {
   return (isEnglish() && !inSetup()) ? EN_PRACTICE_IDLE_TEXT : IDLE_TEXT;
@@ -335,7 +339,7 @@ function speak(text) {
   const { voice, pitch } = resolveVoiceAndPitch();
   const rate = parseFloat($("rate").value);
 
-  setStatus("🔊 話しています…（スペース長押しで遮って話せます）");
+  setStatus("🔊 話しています…");
   parts.forEach((p, i) => {
     const u = new SpeechSynthesisUtterance(p);
     u.lang = getLang();
@@ -378,7 +382,7 @@ function createRecognizer() {
   const r = new SR();
   r.lang = targetSpeechLang();
   r.interimResults = true;
-  // iPhoneでは短い無音で認識が終了しないよう、押している間は継続認識する
+  // 短い無音で勝手にとぎれないよう継続認識にする
   r.continuous = true;
 
   r.onstart = () => {
@@ -395,7 +399,7 @@ function createRecognizer() {
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       holding = false;
       mic.classList.remove("on");
-      setStatus("⚠ マイクが許可されていません。ブラウザやiPhoneの設定でマイクを許可してください");
+      setStatus("⚠ マイクが許可されていません。ブラウザやスマホの設定でマイクを許可してください");
     } else if (e.error !== "no-speech" && e.error !== "aborted") {
       setStatus("⚠ 音声認識エラー: " + e.error);
     }
@@ -471,7 +475,7 @@ async function ensureTranslationLoaded() {
   currentTurnTranslation = "（翻訳を取得できませんでした）";
 }
 
-// 長押しでこっちが話しだしたとき、直前の英会話の英語と日本語を表示（リピートはしない）
+// 話し始めたとき、直前の英会話の英語と日本語を表示（リピートはしない）
 async function revealPreviousEnglishAndJapaneseOnSpeak() {
   if (!isEnglish() || inSetup()) return;
   if (!currentTurnEnglish || !currentTurnMsgEl) return;
@@ -504,11 +508,14 @@ function startListening() {
 
   holding = true;
   mic.classList.add("on");
-  setStatus("👂 聞いています…（離すと送信）");
+  setStatus(isTouch ? "👂 聞き取り中…（もう一度押すと終了）" : "👂 聞いています…（離すと送信）");
 
-  // iPhone Safariでは、マイク開始をタップ操作の直後に同期実行する必要がある。
-  // setTimeoutを挟むとユーザー操作の許可が失われ、2回目以降に失敗することがある。
-  if (SR) beginRecognitionNow();
+  if (isEnglish() && !inSetup()) {
+    revealPreviousEnglishAndJapaneseOnSpeak();
+  }
+
+  if (!SR) return;
+  beginRecognitionNow();
 }
 
 function stopListening() {
@@ -537,26 +544,39 @@ function stopListening() {
   }
 }
 
-mic.addEventListener("pointerdown", e => {
-  e.preventDefault();
-  try { mic.setPointerCapture?.(e.pointerId); } catch (_) {}
-  startListening();
-});
-mic.addEventListener("pointerup", stopListening);
-mic.addEventListener("pointercancel", stopListening);
+// PCは押している間だけ聞き取り、Android / iPhone（タッチ端末）は1回目で聞き取り中・2回目で終了
+if (isTouch) {
+  mic.addEventListener("click", e => {
+    e.preventDefault();
+    if (holding || listening) {
+      setStatus("⏳ 聞き取り終了…");
+      stopListening();
+    } else {
+      startListening();
+    }
+  });
+} else {
+  mic.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    try { mic.setPointerCapture?.(e.pointerId); } catch (_) {}
+    startListening();
+  });
+  mic.addEventListener("pointerup", stopListening);
+  mic.addEventListener("pointercancel", stopListening);
+}
 mic.addEventListener("contextmenu", e => e.preventDefault());
 
-// iPhone/iPad向け：画面上の「n」ボタンもキーボードのnと同じ処理
-const nButton = $("nButton");
-nButton.addEventListener("click", () => handleNKeyPress());
+// 「ヒント」ボタン：英語表示＋リピート / 日本語表示＋リピート
+const hintBtn = $("hintBtn");
+hintBtn.addEventListener("click", () => handleHintTrigger());
 
-function updateNButtonVisibility() {
+function updateHintButtonVisibility() {
   // 英会話の練習開始後だけ表示（日本語モード／設定画面では非表示）
   const shouldShow = isEnglish() && practiceStarted;
-  nButton.hidden = !shouldShow;
-  nButton.style.display = shouldShow ? "inline-flex" : "none";
-  nButton.style.alignItems = "center";
-  nButton.style.justifyContent = "center";
+  hintBtn.hidden = !shouldShow;
+  hintBtn.style.display = shouldShow ? "inline-flex" : "none";
+  hintBtn.style.alignItems = "center";
+  hintBtn.style.justifyContent = "center";
 }
 
 // ---------- GAS 経由で Gemini へ送信（1回送信・軽量） ----------
@@ -670,8 +690,8 @@ async function sendMessage(text, opts = {}) {
   }
 }
 
-// ---------- 英会話：「n」キー操作（1回目＝英語表示＋リピート / 2回目＝日本語表示＋リピート） ----------
-async function handleNKeyPress() {
+// ---------- 英会話：「ヒント」ボタン / 「n」キー操作 ----------
+async function handleHintTrigger() {
   if (!isEnglish() || inSetup() || holding || listening) return;
 
   if (synth && !ttsUnlocked) {
@@ -682,7 +702,7 @@ async function handleNKeyPress() {
 
   if (!currentTurnEnglish || !currentTurnMsgEl) return;
 
-  // 1回目の「n」：英語を表示し、リピート読み上げ
+  // 1回目：英語を表示し、リピート読み上げ
   if (enTapStage === 0) {
     renderEnglishTurnMessage(currentTurnMsgEl, currentTurnEnglish, currentTurnNote, "");
     enTapStage = 1;
@@ -690,7 +710,7 @@ async function handleNKeyPress() {
     return;
   }
 
-  // 2回目の「n」：日本語を表示し、リピート読み上げ
+  // 2回目：日本語を表示し、リピート読み上げ
   if (enTapStage === 1) {
     if (!currentTurnTranslation) {
       abortRequest();
@@ -727,13 +747,13 @@ async function handleNKeyPress() {
     return;
   }
 
-  // 3回目以降の「n」：表示は変えず、英語をリピートするだけ
+  // 3回目以降：表示は変えず、英語をリピートするだけ
   if (enTapStage >= 2) {
     speak(currentTurnEnglish);
   }
 }
 
-// スペース長押し（自分が話す）＆「n」キー（英語表示＋リピート／日本語表示＋リピート）
+// スペース長押し（自分が話す）＆「n」キー（ヒントと同じ動作）
 let spaceDownActive = false;
 const inField = el => el && (el.tagName === "INPUT" && el.type === "text" || el.tagName === "TEXTAREA");
 
@@ -751,7 +771,7 @@ document.addEventListener("keydown", e => {
   if (!e.repeat && (e.key === "n" || e.key === "N" || e.code === "KeyN")) {
     if (isEnglish() && !inSetup()) {
       e.preventDefault();
-      handleNKeyPress();
+      handleHintTrigger();
     }
   }
 });
@@ -766,7 +786,7 @@ document.addEventListener("keyup", e => {
 
 window.addEventListener("blur", () => {
   spaceDownActive = false;
-  stopListening();
+  if (!isTouch) stopListening();
 });
 
 $("form").addEventListener("submit", e => {
@@ -789,7 +809,7 @@ if (!SR) {
   $("hint").textContent = "PCはChrome／Edge、iPhoneはSafariでお使いください";
 } else {
   setStatus(currentIdleText());
-  $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "スペース長押し：英語で返事 / 「n」1回目：英語表示＋リピート / 2回目：和訳＋リピート / 3回目以降：リピート";
+  $("hint").textContent = currentIdleText();
 }
 
 // ---------- 英会話：シチュエーション入力画面 ----------
@@ -802,7 +822,7 @@ function showSetup() {
   $("situation").value = currentSituation;
   $("scenarioBar").style.display = "none";
   document.body.classList.add("setup-mode");
-  updateNButtonVisibility();
+  updateHintButtonVisibility();
   setStatus(isTouch ? "シチュエーションを入力して、スタートを押してください"
                     : "シチュエーションを入力（スペース長押し／🎤で日本語の音声入力も可）");
 }
@@ -813,12 +833,12 @@ function startPractice() {
   history = [];
   log.innerHTML = "";
   document.body.classList.remove("setup-mode");
-  updateNButtonVisibility();
+  updateHintButtonVisibility();
   $("situation").blur();
   $("scenarioText").textContent = "🎬 " + (currentSituation || "自由な雑談");
   $("scenarioBar").style.display = "flex";
   if ($("hint") && SR) {
-    $("hint").textContent = "スペース長押し：英語で返事 / 「n」1回目：英語表示＋リピート / 2回目：和訳＋リピート / 3回目以降：リピート";
+    $("hint").textContent = currentIdleText();
   }
   const opener = currentSituation ? KICKOFF : "(Please greet me casually and start a friendly conversation.)";
   sendMessage(opener, { hidden: true, hideEnglishInitially: true });
@@ -841,7 +861,7 @@ $("lang").addEventListener("change", () => {
   history = [];
   log.innerHTML = "";
   $("lang").blur();
-  updateNButtonVisibility();
+  updateHintButtonVisibility();
   if (isEnglish()) { showSetup(); return; }
   practiceStarted = false;
   document.body.classList.remove("setup-mode");
@@ -849,15 +869,16 @@ $("lang").addEventListener("change", () => {
   addMsg("model", LANG_CONFIG[getLang()].greeting);
   setStatus(currentIdleText());
   if ($("hint") && SR) {
-    $("hint").textContent = isTouch ? "押したまま話して、話し終わったら指を離してください" : "押したまま話して、話し終わったら離してください";
+    $("hint").textContent = currentIdleText();
   }
 });
 
 if (isEnglish()) showSetup();
 else {
-  updateNButtonVisibility();
+  updateHintButtonVisibility();
   addMsg("model", LANG_CONFIG[getLang()].greeting);
 }
 </script>
 </body>
 </html>
+```[cite: 2]
