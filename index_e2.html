@@ -368,13 +368,27 @@ voiceDetailSel.addEventListener("change", () => {
   stopSpeaking();
 });
 
-// ---------- 聞き取り（音声認識：2回目以降も安定させる版） ----------
+// ---------- 聞き取り（音声認識：シンプル＆1発話ごとに確実リセット） ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, holding = false, committed = "", sessionText = "", interimEl = null;
-let startTimer = null, ttsUnlocked = false;
+let ttsUnlocked = false;
 
 function targetSpeechLang() {
   return inSetup() ? "ja-JP" : getLang();
+}
+
+function cleanupRecognizerState(restoreStatus = true) {
+  listening = false;
+  holding = false;
+  rec = null;
+  mic.classList.remove("on");
+  if (interimEl) {
+    interimEl.remove();
+    interimEl = null;
+  }
+  if (restoreStatus && !statusEl.textContent.startsWith("⚠")) {
+    setStatus(currentIdleText());
+  }
 }
 
 function createRecognizer() {
@@ -382,48 +396,51 @@ function createRecognizer() {
   const r = new SR();
   r.lang = targetSpeechLang();
   r.interimResults = true;
-  // 短い無音で勝手にとぎれないよう継続認識にする
-  r.continuous = true;
+  r.continuous = false;
 
   r.onstart = () => {
     listening = true;
   };
 
   r.onresult = e => {
-    sessionText = Array.from(e.results).map(x => x[0].transcript).join("");
-    showInterim(committed + sessionText);
+    let finalChunk = "";
+    let interimChunk = "";
+    for (let i = 0; i < e.results.length; i++) {
+      const res = e.results[i];
+      const txt = res[0] ? res[0].transcript : "";
+      if (res.isFinal) finalChunk += txt;
+      else interimChunk += txt;
+    }
+    if (finalChunk) {
+      committed += finalChunk;
+      sessionText = "";
+    } else {
+      sessionText = interimChunk;
+    }
+    showInterim((committed + sessionText).trim());
   };
 
   r.onerror = e => {
-    listening = false;
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      holding = false;
-      mic.classList.remove("on");
       setStatus("⚠ マイクが許可されていません。ブラウザやスマホの設定でマイクを許可してください");
+      cleanupRecognizerState(false);
     } else if (e.error !== "no-speech" && e.error !== "aborted") {
       setStatus("⚠ 音声認識エラー: " + e.error);
     }
   };
 
   r.onend = () => {
-    committed += sessionText;
-    sessionText = "";
-    listening = false;
-    holding = false;
-    rec = null;
-
-    mic.classList.remove("on");
-    const text = committed.trim();
+    const text = (committed + sessionText).trim();
     committed = "";
-    if (interimEl) { interimEl.remove(); interimEl = null; }
+    sessionText = "";
+    const keepError = statusEl.textContent.startsWith("⚠");
+    cleanupRecognizerState(!keepError);
 
     if (text && inSetup()) {
       $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
       setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
     } else if (text) {
       sendMessage(text, { hideEnglishInitially: isEnglish() && !inSetup() });
-    } else if (!statusEl.textContent.startsWith("⚠")) {
-      setStatus(currentIdleText());
     }
   };
 
@@ -438,11 +455,7 @@ function showInterim(t) {
 }
 
 function beginRecognitionNow() {
-  if (!holding) return;
-  if (rec) {
-    try { rec.abort(); } catch (_) {}
-    rec = null;
-  }
+  if (!SR) return;
   const r = createRecognizer();
   if (!r) return;
   rec = r;
@@ -452,9 +465,8 @@ function beginRecognitionNow() {
   try {
     r.start();
   } catch (e) {
-    holding = false;
-    mic.classList.remove("on");
     setStatus("⚠ " + e.message);
+    cleanupRecognizerState(false);
   }
 }
 
@@ -494,7 +506,6 @@ async function revealPreviousEnglishAndJapaneseOnSpeak() {
 }
 
 function startListening() {
-  if (startTimer) { clearTimeout(startTimer); startTimer = null; }
   if (holding || listening) return;
 
   if (synth && !ttsUnlocked) {
@@ -514,33 +525,23 @@ function startListening() {
     revealPreviousEnglishAndJapaneseOnSpeak();
   }
 
-  if (!SR) return;
   beginRecognitionNow();
 }
 
 function stopListening() {
-  if (startTimer) { clearTimeout(startTimer); startTimer = null; }
   holding = false;
-
   if (!SR) {
-    mic.classList.remove("on");
-    setStatus(currentIdleText());
+    cleanupRecognizerState(true);
     return;
   }
-
-  if (rec) {
+  if (rec && listening) {
     try {
       rec.stop();
     } catch (_) {
-      listening = false;
-      rec = null;
-      mic.classList.remove("on");
-      setStatus(currentIdleText());
+      cleanupRecognizerState(true);
     }
   } else {
-    listening = false;
-    mic.classList.remove("on");
-    setStatus(currentIdleText());
+    cleanupRecognizerState(true);
   }
 }
 
@@ -882,3 +883,5 @@ else {
 </body>
 </html>
 ```[cite: 2]
+
+もしこれでも3回目以降でブラウザ側の音声認識が固まるようであれば、画面上に「音声リセット」ボタンを置いて `SpeechRecognition` を再初期化できるようにするのも有効です。まずはこの版でお試しください。
