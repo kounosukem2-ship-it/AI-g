@@ -51,13 +51,15 @@
          -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none;
          transition: transform .1s, background .1s; }
   #mic.on { background: #e53935; transform: scale(1.1); animation: pulse 1s infinite; }
-  #voiceControls { display: flex; align-items: center; justify-content: center; gap: 14px; }
-  #hintBtn { display: none; min-width: 76px; height: 64px; padding: 0 14px; border-radius: 999px;
-              border: 1px solid #1a73e8; background: #eef4fe; color: #1a73e8; font-size: 15px;
-              font-weight: bold; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.12);
-              touch-action: manipulation; -webkit-user-select: none; user-select: none; white-space: nowrap; }
-  #hintBtn:active { background: #d8e7ff; transform: scale(.96); }
-  #hintBtn[hidden] { display: none !important; }
+  #voiceControls { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+  .subBtn { display: inline-flex; align-items: center; justify-content: center; min-width: 72px; height: 52px;
+            padding: 0 12px; border-radius: 999px; border: 1px solid #1a73e8; background: #eef4fe;
+            color: #1a73e8; font-size: 13px; font-weight: bold; cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,.1); touch-action: manipulation;
+            -webkit-user-select: none; user-select: none; white-space: nowrap; }
+  .subBtn:active { background: #d8e7ff; transform: scale(.96); }
+  .subBtn[hidden] { display: none !important; }
+  #reloadVoiceBtn { border-color: #888; background: #f8f9fa; color: #444; font-size: 12px; }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(229,57,53,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,57,53,0); } }
   #hint { font-size: 12px; color: #888; margin-top: 6px; }
 
@@ -126,13 +128,14 @@
   <div id="status">準備中…</div>
   <div id="voiceControls">
     <button id="mic" type="button" aria-label="音声入力">🎤</button>
-    <button id="hintBtn" type="button" aria-label="ヒント（英語表示とリピート・和訳）" hidden>ヒント</button>
+    <button id="hintBtn" class="subBtn" type="button" aria-label="ヒント（英語表示とリピート・和訳）" hidden>ヒント</button>
+    <button id="reloadVoiceBtn" class="subBtn" type="button" aria-label="音声が固まったときに再読み込み">再読込</button>
   </div>
   <div id="hint"></div>
 </div>
 
 <form id="form">
-  <input id="text" type="text" placeholder="文字で送ることもできます" autocomplete="off">
+  <input id="text" type="text" placeholder="文字で送ることもできます（iPhoneの音声入力も可）" autocomplete="off">
   <button id="sendBtn" type="submit">送信</button>
 </form>
 
@@ -233,7 +236,7 @@ function renderEnglishTurnMessage(msgEl, englishText, noteText, translationText)
 function setStatus(s) { statusEl.textContent = s; }
 const isTouch = matchMedia("(pointer: coarse)").matches;
 const IDLE_TEXT = isTouch
-  ? "🎤を1回押すと聞き取り開始、もう一度押すと終了"
+  ? "🎤を1回押すと聞き取り開始、もう一度押すと終了（固まったら「再読込」）"
   : "スペース長押しで話す";
 const EN_PRACTICE_IDLE_TEXT = isTouch
   ? "🎤1回目：聞き取り中 / 2回目：終了 / 「ヒント」1回目：英語＋リピート / 2回目：和訳＋リピート"
@@ -368,7 +371,7 @@ voiceDetailSel.addEventListener("change", () => {
   stopSpeaking();
 });
 
-// ---------- 聞き取り（音声認識：シンプル＆1発話ごとに確実リセット） ----------
+// ---------- 聞き取り（音声認識：1発話ごとに確実リセット） ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, holding = false, committed = "", sessionText = "", interimEl = null;
 let ttsUnlocked = false;
@@ -493,9 +496,8 @@ async function revealPreviousEnglishAndJapaneseOnSpeak() {
   if (!currentTurnEnglish || !currentTurnMsgEl) return;
   if (enTapStage >= 2 && currentTurnTranslation) return;
 
-  if (!currentTurnTranslation) {
-    await ensureTranslationLoaded();
-  }
+  // iPhoneでの録音開始との競合を避けるため、すでに取得済みの訳があれば即時表示し、未取得なら録音終了後に表示する
+  if (!currentTurnTranslation) return;
   renderEnglishTurnMessage(
     currentTurnMsgEl,
     currentTurnEnglish,
@@ -566,6 +568,13 @@ if (isTouch) {
   mic.addEventListener("pointercancel", stopListening);
 }
 mic.addEventListener("contextmenu", e => e.preventDefault());
+
+// 「再読込」ボタン：iOS Safariなどで音声認識が固まったときにページを作り直して復帰する
+$("reloadVoiceBtn").addEventListener("click", () => {
+  stopSpeaking();
+  abortRequest();
+  location.reload();
+});
 
 // 「ヒント」ボタン：英語表示＋リピート / 日本語表示＋リピート
 const hintBtn = $("hintBtn");
@@ -882,6 +891,3 @@ else {
 </script>
 </body>
 </html>
-```[cite: 2]
-
-もしこれでも3回目以降でブラウザ側の音声認識が固まるようであれば、画面上に「音声リセット」ボタンを置いて `SpeechRecognition` を再初期化できるようにするのも有効です。まずはこの版でお試しください。
