@@ -59,7 +59,8 @@
             -webkit-user-select: none; user-select: none; white-space: nowrap; }
   .subBtn:active { background: #d8e7ff; transform: scale(.96); }
   .subBtn[hidden] { display: none !important; }
-  #reloadVoiceBtn { border-color: #888; background: #f8f9fa; color: #444; font-size: 12px; }
+  #stopBtn { min-width: 96px; height: 64px; font-size: 18px; border-color: #e53935; background: #fdecea; color: #e53935; }
+  #stopBtn:disabled { border-color: #ccc; background: #f3f3f3; color: #aaa; box-shadow: none; }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(229,57,53,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,57,53,0); } }
   #hint { font-size: 12px; color: #888; margin-top: 6px; }
 
@@ -129,7 +130,7 @@
   <div id="voiceControls">
     <button id="mic" type="button" aria-label="音声入力">🎤</button>
     <button id="hintBtn" class="subBtn" type="button" aria-label="ヒント（英語表示とリピート・和訳）" hidden>ヒント</button>
-    <button id="reloadVoiceBtn" class="subBtn" type="button" aria-label="音声が固まったときに再読み込み">再読込</button>
+    <button id="stopBtn" class="subBtn" type="button" aria-label="話し終わったら押して送信" hidden disabled>■ 送信</button>
   </div>
   <div id="hint"></div>
 </div>
@@ -235,10 +236,16 @@ function renderEnglishTurnMessage(msgEl, englishText, noteText, translationText)
 }
 function setStatus(s) { statusEl.textContent = s; }
 const isTouch = matchMedia("(pointer: coarse)").matches;
-const IDLE_TEXT = isTouch
-  ? "🎤を1回押すと聞き取り開始、もう一度押すと終了（固まったら「再読込」）"
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const IDLE_TEXT = IS_IOS
+  ? "🎤で話し始め、話し終わったら「■ 送信」"
+  : isTouch
+  ? "🎤を1回押すと聞き取り開始、もう一度押すと終了"
   : "スペース長押しで話す";
-const EN_PRACTICE_IDLE_TEXT = isTouch
+const EN_PRACTICE_IDLE_TEXT = IS_IOS
+  ? "🎤：話す / 「■ 送信」：送る / 「ヒント」1回目：英語＋リピート / 2回目：和訳＋リピート"
+  : isTouch
   ? "🎤1回目：聞き取り中 / 2回目：終了 / 「ヒント」1回目：英語＋リピート / 2回目：和訳＋リピート"
   : "スペース長押し：英語で返事 / 「ヒント」or「n」1回目：英語表示＋リピート / 2回目：日本語表示＋リピート / 3回目以降：リピート";
 
@@ -373,24 +380,39 @@ voiceDetailSel.addEventListener("change", () => {
 });
 
 // ---------- 聞き取り（音声認識） ----------
-// iPhone（iOS Safari）対策のポイント
-//  1) 認識インスタンスは毎回作らず「1つを使い回す」（iOSは作り直すと2〜3回目から無反応になりやすい）
-//  2) 前回の認識が完全に終わる（onend）まで次の start() をしない
-//  3) 読み上げ（音声合成）を止めた直後は、マイクに切り替わるまで少し待ってから start() する
-//  4) onend が来ないまま固まった場合は、タイマーで強制的に終了させて次に進める
+// iPhone（iOS Safari）対策
+//  ・認識インスタンスは1つを使い回す／前の認識が終わるまで次を始めない
+//  ・読み上げ直後はマイクへの切り替えを少し待つ／固まったらタイマーで自動復帰
+//  ・iPhoneは「🎤 話す」と「■ 送信」を別ボタンにし、■を押すまで絶対に送信しない
+//    （途中で認識が勝手に終わっても、文字をためておいて自動で聞き取りを再開する）
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
-  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const IOS_AUDIO_SWITCH_MS = 350;   // 読み上げ→マイクの切り替え待ち時間
 let rec = null;                    // 使い回す認識インスタンス
 let recActive = false;             // start() してから onend までの間 true
 let listening = false, holding = false, finalText = "", interimText = "", interimEl = null;
+let carryText = "";                // iPhone：■を押すまでためておく文字
 let ttsUnlocked = false;
 let startDelayTimer = null, startWatchdog = null, stopWatchdog = null;
 let lastTtsEndAt = 0;
+const stopBtn = $("stopBtn");
 
 function targetSpeechLang() {
   return inSetup() ? "ja-JP" : getLang();
+}
+
+// 文字をつなぐ（英語は間にスペース、日本語はそのまま）
+function joinText(a, b) {
+  a = (a || "").trim(); b = (b || "").trim();
+  if (!a) return b;
+  if (!b) return a;
+  return /^ja/i.test(targetSpeechLang()) ? a + b : a + " " + b;
+}
+
+function updateIosButtons() {
+  if (!IS_IOS || !stopBtn) return;
+  const active = holding || recActive || !!startDelayTimer;
+  stopBtn.disabled = !(active || carryText);
+  mic.classList.toggle("on", recActive || !!startDelayTimer);
 }
 
 function clearRecTimers() {
@@ -402,6 +424,7 @@ function clearRecTimers() {
 function cleanupRecognizerState(restoreStatus = true) {
   listening = false;
   holding = false;
+  carryText = "";
   mic.classList.remove("on");
   if (interimEl) {
     interimEl.remove();
@@ -410,6 +433,7 @@ function cleanupRecognizerState(restoreStatus = true) {
   if (restoreStatus && !statusEl.textContent.startsWith("⚠")) {
     setStatus(currentIdleText());
   }
+  updateIosButtons();
 }
 
 // 固まったインスタンスは捨てて、次回は新しく作る（古いインスタンスのイベントは無視される）
@@ -428,7 +452,8 @@ function getRecognizer() {
   const r = new SR();
   r.lang = targetSpeechLang();
   r.interimResults = true;
-  r.continuous = false;
+  // iPhoneは「■ 送信」を押すまで聞き続けたいので continuous。PC/Androidは従来どおり
+  r.continuous = IS_IOS;
 
   r.onstart = () => {
     if (r !== rec) return;
@@ -438,23 +463,30 @@ function getRecognizer() {
 
   r.onresult = e => {
     if (r !== rec) return;
-    // iOSは同じ確定結果を何度も送ってくることがあるので、毎回すべての結果から組み立て直す
+    // 毎回すべての結果から組み立て直す（iOSは同じ結果や「それまで全部＋続き」を送ってくることがある）
     let f = "", it = "";
     for (let i = 0; i < e.results.length; i++) {
       const res = e.results[i];
-      const txt = res[0] ? res[0].transcript : "";
-      if (res.isFinal) f += txt;
-      else it += txt;
+      const txt = (res[0] ? res[0].transcript : "").trim();
+      if (!txt) continue;
+      if (res.isFinal) {
+        if (f && txt.startsWith(f)) f = txt;        // 累積型の結果 → 置き換え
+        else if (!f.endsWith(txt)) f = joinText(f, txt);
+      } else {
+        it = joinText(it, txt);
+      }
     }
+    if (it && f && it.startsWith(f)) it = it.slice(f.length).trim();
     finalText = f;
     interimText = it;
-    showInterim((finalText + interimText).trim());
+    showInterim(joinText(carryText, joinText(finalText, interimText)));
   };
 
   r.onerror = e => {
     if (r !== rec) return;
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       setStatus("⚠ マイクが許可されていません。設定でSafari（またはブラウザ）のマイクと音声認識を許可してください");
+      holding = false;   // 許可がないので再開しない
     } else if (e.error === "audio-capture") {
       setStatus("⚠ マイクを使えませんでした。もう一度🎤を押してください");
     } else if (e.error !== "no-speech" && e.error !== "aborted") {
@@ -471,23 +503,56 @@ function getRecognizer() {
   return r;
 }
 
-// 1回の聞き取りの終了処理（onend・タイマーのどちらから呼ばれても1回だけ動く）
-function finishRecognition() {
-  if (!recActive) return;
-  recActive = false;
-  clearRecTimers();
-  const text = (finalText + interimText).trim();
-  finalText = "";
-  interimText = "";
+// iPhone：送信はせず一時停止（🎤で続きを話す／■で送信）
+function pauseIos() {
+  listening = false;
+  mic.classList.remove("on");
+  if (!carryText) { cleanupRecognizerState(!statusEl.textContent.startsWith("⚠")); return; }
+  holding = true;
+  showInterim(carryText);
+  if (!statusEl.textContent.startsWith("⚠")) {
+    setStatus("⏸ 一時停止中：続きを話すなら🎤、送るなら「■ 送信」");
+  }
+  updateIosButtons();
+}
+
+// 集めた文字を送信（または設定画面の入力欄へ）
+function deliverText(text) {
   const keepError = statusEl.textContent.startsWith("⚠");
   cleanupRecognizerState(!keepError);
-
   if (text && inSetup()) {
     $("situation").value = ($("situation").value.trim() ? $("situation").value.trim() + " " : "") + text;
     setStatus("入力しました。よければ「英会話の練習をスタート」を押してください");
   } else if (text) {
     sendMessage(text, { hideEnglishInitially: isEnglish() && !inSetup() });
   }
+}
+
+// 1回の認識セッションの終了処理（onend・タイマーのどちらから呼ばれても1回だけ動く）
+function finishRecognition(opts = {}) {
+  if (!recActive) return;
+  recActive = false;
+  clearRecTimers();
+  const text = joinText(finalText, interimText);
+  finalText = "";
+  interimText = "";
+
+  // iPhoneで、まだ「■ 送信」が押されていない → 送らずにためて、聞き取りを再開
+  if (IS_IOS && holding) {
+    carryText = joinText(carryText, text);
+    listening = false;
+    if (!opts.noRestart && text) {
+      startDelayTimer = setTimeout(beginRecognitionNow, 250);
+      updateIosButtons();
+    } else {
+      pauseIos();
+    }
+    return;
+  }
+
+  const all = joinText(carryText, text);
+  carryText = "";
+  deliverText(all);
 }
 
 function showInterim(t) {
@@ -497,9 +562,15 @@ function showInterim(t) {
   log.scrollTop = log.scrollHeight;
 }
 
+function onStartFailed(msg) {
+  setStatus("⚠ " + msg);
+  if (IS_IOS && carryText) { pauseIos(); return; }
+  cleanupRecognizerState(false);
+}
+
 function beginRecognitionNow() {
   startDelayTimer = null;
-  if (!SR || !holding) return;          // 待っている間にキャンセルされた
+  if (!SR || !holding) { updateIosButtons(); return; }   // 待っている間にキャンセルされた
   const r = getRecognizer();
   if (!r) return;
   finalText = "";
@@ -515,17 +586,17 @@ function beginRecognitionNow() {
       getRecognizer().start();
       recActive = true;
     } catch (e2) {
-      setStatus("⚠ " + (e2.message || e2) + "（「再読込」を押してください）");
-      cleanupRecognizerState(false);
+      onStartFailed((e2.message || e2) + "（もう一度🎤を押してください）");
       return;
     }
   }
+  updateIosButtons();
   // 3秒たっても聞き取りが始まらなければ、固まったとみなして解除
   startWatchdog = setTimeout(() => {
     if (!recActive || listening) return;
     discardRecognizer();
     setStatus("⚠ マイクが反応しませんでした。もう一度🎤を押してください");
-    finishRecognition();
+    finishRecognition({ noRestart: true });
   }, 3000);
 }
 
@@ -574,18 +645,29 @@ function unlockTTS() {
 }
 
 function startListening() {
-  if (holding || recActive || startDelayTimer) return;
+  if (recActive || startDelayTimer) return;
+  if (holding && !IS_IOS) return;
+
+  // iPhone：Geminiが考え中のときは重ならないように待ってもらう
+  if (IS_IOS && currentAbort) {
+    setStatus("💭 考え中です。返事が来てから🎤を押してください");
+    return;
+  }
+
+  const resuming = IS_IOS && holding && !!carryText;   // 一時停止からの続き
+  if (!resuming) carryText = "";
 
   const wasSpeaking = !!(synth && (synth.speaking || synth.pending));
   const unlockedNow = unlockTTS();
   stopSpeaking();
-  abortRequest();
+  if (!IS_IOS) abortRequest();
 
   holding = true;
   mic.classList.add("on");
-  setStatus(isTouch ? "👂 聞き取り中…（もう一度押すと終了）" : "👂 聞いています…（離すと送信）");
+  setStatus(IS_IOS ? "👂 聞き取り中…話し終わったら「■ 送信」"
+          : isTouch ? "👂 聞き取り中…（もう一度押すと終了）" : "👂 聞いています…（離すと送信）");
 
-  if (isEnglish() && !inSetup()) {
+  if (!resuming && isEnglish() && !inSetup()) {
     revealPreviousEnglishAndJapaneseOnSpeak();
   }
 
@@ -593,27 +675,30 @@ function startListening() {
   const needWait = IS_IOS && (wasSpeaking || unlockedNow || Date.now() - lastTtsEndAt < IOS_AUDIO_SWITCH_MS);
   if (needWait) {
     startDelayTimer = setTimeout(beginRecognitionNow, IOS_AUDIO_SWITCH_MS);
+    updateIosButtons();
   } else {
     beginRecognitionNow();
   }
 }
 
 function stopListening() {
-  // まだ開始待ちの間に止められた
-  if (startDelayTimer) {
-    clearTimeout(startDelayTimer); startDelayTimer = null;
-    cleanupRecognizerState(true);
-    return;
-  }
   holding = false;
+  // まだ開始待ち／一時停止中 → たまっている分だけ送る
+  if (startDelayTimer && !recActive) {
+    clearTimeout(startDelayTimer); startDelayTimer = null;
+  }
   if (!SR || !recActive || !rec) {
-    cleanupRecognizerState(true);
+    const t = carryText;
+    carryText = "";
+    deliverText(t);
     return;
   }
-  // onstart 前でも stop() する（以前は onstart 前だと止めずに放置 → iPhoneで次から動かない原因）
+  setStatus("⏳ 聞き取り終了…");
+  // onstart 前なら abort、聞き取り中なら stop（結果を確定させる）
   try {
     listening ? rec.stop() : rec.abort();
   } catch (_) {}
+  updateIosButtons();
   // iPhoneは onend が来ないことがあるので、来なければ abort → それでもダメなら強制終了
   clearTimeout(stopWatchdog);
   stopWatchdog = setTimeout(() => {
@@ -624,32 +709,45 @@ function stopListening() {
       discardRecognizer();
       finishRecognition();
     }, 1000);
-  }, 2000);
+  }, 1500);
 }
 
-// アプリ切り替え・画面ロック時は聞き取りを止め、次回は新しいインスタンスで始める（iOS対策）
+// アプリ切り替え・画面ロック時は聞き取りを止める（iPhoneは文字を残して一時停止）
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "hidden") return;
-  if (recActive || startDelayTimer) {
-    clearTimeout(startDelayTimer); startDelayTimer = null;
+  if (startDelayTimer) { clearTimeout(startDelayTimer); startDelayTimer = null; }
+  if (recActive) {
     discardRecognizer();
-    finishRecognition();
-    cleanupRecognizerState(true);
+    finishRecognition({ noRestart: true });
+  } else if (holding && IS_IOS) {
+    pauseIos();
   }
 });
 
-// PCは押している間だけ聞き取り、Android / iPhone（タッチ端末）は1回目で聞き取り中・2回目で終了
-if (isTouch) {
+if (IS_IOS) {
+  // iPhone：🎤＝話す（聞き取り開始・続きを話す）、■＝終了して送信
+  stopBtn.hidden = false;
+  mic.addEventListener("click", e => {
+    e.preventDefault();
+    startListening();
+  });
+  stopBtn.addEventListener("click", e => {
+    e.preventDefault();
+    if (holding || recActive || startDelayTimer || carryText) stopListening();
+  });
+  updateIosButtons();
+} else if (isTouch) {
+  // Android：1回目で聞き取り中・2回目で終了
   mic.addEventListener("click", e => {
     e.preventDefault();
     if (holding || recActive || startDelayTimer) {
-      setStatus("⏳ 聞き取り終了…");
       stopListening();
     } else {
       startListening();
     }
   });
 } else {
+  // PC：押している間だけ聞き取り
   mic.addEventListener("pointerdown", e => {
     e.preventDefault();
     try { mic.setPointerCapture?.(e.pointerId); } catch (_) {}
@@ -660,12 +758,6 @@ if (isTouch) {
 }
 mic.addEventListener("contextmenu", e => e.preventDefault());
 
-// 「再読込」ボタン：iOS Safariなどで音声認識が固まったときにページを作り直して復帰する
-$("reloadVoiceBtn").addEventListener("click", () => {
-  stopSpeaking();
-  abortRequest();
-  location.reload();
-});
 
 // 「ヒント」ボタン：英語表示＋リピート / 日本語表示＋リピート
 const hintBtn = $("hintBtn");
