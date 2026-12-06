@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>高校基礎ドリル（カメラ・目次から1問出題）</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+      max-width: 760px;
+      margin: 20px auto;
+      padding: 0 14px;
+      background: #f6f7f9;
+      color: #222;
+      line-height: 1.6;
+    }
+    h1 {
+      font-size: 1.3rem;
+      margin-bottom: 12px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    label {
+      font-size: 0.9rem;
+      font-weight: bold;
+    }
+    input[type="text"], select, textarea {
+      font-family: inherit;
+      font-size: 1rem;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: #fff;
+    }
+    textarea {
+      width: 100%;
+      min-height: 95px;
+      box-sizing: border-box;
+      resize: vertical;
+    }
+    button {
+      padding: 10px 16px;
+      font-size: 0.95rem;
+      border: none;
+      border-radius: 8px;
+      background: #1a73e8;
+      color: #fff;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #5f6368;
+    }
+    button:disabled {
+      background: #9bbdf0;
+      cursor: not-allowed;
+    }
+    #previewImg {
+      display: none;
+      max-width: 100%;
+      max-height: 240px;
+      border-radius: 8px;
+      border: 1px solid #ddd;
+      margin-top: 8px;
+    }
+    .question-box {
+      white-space: pre-wrap;
+      background: #f8fbff;
+      border-left: 4px solid #1a73e8;
+      padding: 12px 14px;
+      border-radius: 6px;
+      margin-bottom: 12px;
+    }
+    .feedback-box {
+      white-space: pre-wrap;
+      background: #f4f6f8;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-top: 12px;
+    }
+    #status {
+      font-size: 0.9rem;
+      color: #444;
+      min-height: 1.4em;
+    }
+  </style>
+</head>
+<body>
+  <h1>高校基礎ドリル（カメラ・目次から1問出題）</h1>
+
+  <div class="card">
+    <div class="row">
+      <label for="modelInput">モデル:</label>
+      <input id="modelInput" type="text" value="gemini-3.5-flash-lite" style="width: 210px;" />
+
+      <label for="formatSelect">形式:</label>
+      <select id="formatSelect">
+        <option value="4択問題">4択問題</option>
+        <option value="一問一答（短答）">一問一答（短答）</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <label for="cameraInput">教科書のページ・目次を撮影/選択:</label>
+      <input id="cameraInput" type="file" accept="image/*" capture="environment" />
+      <button type="button" class="secondary" onclick="clearImage()">画像を消す</button>
+    </div>
+    <img id="previewImg" alt="選択した教科書の画像プレビュー" />
+
+    <div style="margin-top: 10px;">
+      <label for="tocInput">目次メモ・補足（任意・自動保存）</label>
+      <textarea id="tocInput" placeholder="画像だけでも出題できます。文字で目次や範囲を補足したい場合はここに書いてください。"></textarea>
+    </div>
+
+    <div class="row" style="margin-top: 10px; margin-bottom: 0;">
+      <button id="nextBtn" onclick="generateQuestion()">次の1問を出題する</button>
+      <button type="button" class="secondary" onclick="clearToc()">メモをクリア</button>
+    </div>
+  </div>
+
+  <div id="status"></div>
+
+  <div class="card" id="quizCard" style="display: none;">
+    <div id="questionArea" class="question-box"></div>
+
+    <div class="row">
+      <label for="answerInput">解答:</label>
+      <input id="answerInput" type="text" placeholder="例：ア または答えを入力" style="flex: 1; min-width: 180px;" />
+      <button id="checkBtn" onclick="checkAnswer()">答え合わせ</button>
+    </div>
+
+    <div id="feedbackArea" class="feedback-box" style="display: none;"></div>
+  </div>
+
+  <script>
+    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzJtoFj96kZaDEhZWYYNLvbxSL8T6N50QI4Pcwx6nCP1BE_l2smn-WwekUVD7AlPTdz/exec';
+    const STORAGE_KEY = 'hs_basic_drill_toc_v2';
+
+    const modelEl = document.getElementById('modelInput');
+    const formatEl = document.getElementById('formatSelect');
+    const cameraEl = document.getElementById('cameraInput');
+    const previewImgEl = document.getElementById('previewImg');
+    const tocEl = document.getElementById('tocInput');
+    const nextBtn = document.getElementById('nextBtn');
+    const checkBtn = document.getElementById('checkBtn');
+    const statusEl = document.getElementById('status');
+    const quizCardEl = document.getElementById('quizCard');
+    const questionAreaEl = document.getElementById('questionArea');
+    const answerEl = document.getElementById('answerInput');
+    const feedbackAreaEl = document.getElementById('feedbackArea');
+
+    let currentQuestionText = '';
+    let selectedImageBase64 = '';
+    let selectedImageMime = 'image/jpeg';
+
+    const savedToc = localStorage.getItem(STORAGE_KEY);
+    if (savedToc) {
+      tocEl.value = savedToc;
+    }
+
+    tocEl.addEventListener('input', function() {
+      localStorage.setItem(STORAGE_KEY, tocEl.value);
+    });
+
+    answerEl.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !e.isComposing) {
+        checkAnswer();
+      }
+    });
+
+    cameraEl.addEventListener('change', async function(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      statusEl.textContent = '画像を読み込み中...';
+      try {
+        const resized = await resizeImageToBase64(file, 1024, 0.78);
+        selectedImageBase64 = resized.base64;
+        selectedImageMime = resized.mimeType;
+        previewImgEl.src = 'data:' + selectedImageMime + ';base64,' + selectedImageBase64;
+        previewImgEl.style.display = 'block';
+        statusEl.textContent = '画像をセットしました。「次の1問を出題する」を押してください。';
+      } catch (err) {
+        statusEl.textContent = '画像処理エラー: ' + (err && err.message ? err.message : err);
+      }
+    });
+
+    function clearImage() {
+      selectedImageBase64 = '';
+      cameraEl.value = '';
+      previewImgEl.src = '';
+      previewImgEl.style.display = 'none';
+      statusEl.textContent = '画像をクリアしました。';
+    }
+
+    function clearToc() {
+      tocEl.value = '';
+      localStorage.removeItem(STORAGE_KEY);
+    }
+
+    function resizeImageToBase64(file, maxWidth, quality) {
+      return new Promise(function(resolve, reject) {
+        const reader = new FileReader();
+        reader.onload = function(event) {
+          const img = new Image();
+          img.onload = function() {
+            let width = img.width;
+            let height = img.height;
+            if (width > maxWidth) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            const base64 = dataUrl.split(',')[1] || '';
+            resolve({ base64: base64, mimeType: 'image/jpeg' });
+          };
+          img.onerror = function() {
+            reject(new Error('画像の読み込みに失敗しました。'));
+          };
+          img.src = event.target.result;
+        };
+        reader.onerror = function() {
+          reject(new Error('ファイルの読み込みに失敗しました。'));
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function callGemini(promptText, imageBase64, imageMimeType) {
+      const model = (modelEl.value || 'gemini-3.5-flash-lite').trim();
+      const bodyObj = {
+        message: promptText,
+        model: model
+      };
+      if (imageBase64) {
+        bodyObj.imageBase64 = imageBase64;
+        bodyObj.imageMimeType = imageMimeType || 'image/jpeg';
+      }
+
+      const response = await fetch(GAS_WEB_APP_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(bodyObj)
+      });
+      const data = await response.json();
+      if (!response.ok || data.error) {
+        throw new Error(data.error || ('HTTP ' + response.status));
+      }
+      return data.reply;
+    }
+
+    async function generateQuestion() {
+      const toc = tocEl.value.trim();
+      if (!toc && !selectedImageBase64) {
+        alert('教科書の写真を撮るか、目次・メモを入力してください。');
+        return;
+      }
+
+      nextBtn.disabled = true;
+      checkBtn.disabled = true;
+      statusEl.textContent = '基礎問題を1問作成中...';
+      feedbackAreaEl.style.display = 'none';
+      feedbackAreaEl.textContent = '';
+      answerEl.value = '';
+
+      const prompt = [
+        'あなたは高校の優しい家庭教師です。',
+        '添付された教科書のページや目次の画像（および補足テキスト）をもとに、偏差値40くらいの高校生が基礎を固められる問題を「1問だけ」出題してください。',
+        'もし画像が目次一覧の場合は、その中から1つの単元を選んで出題してください。',
+        'もし画像が教科書の本文ページの場合は、そのページに書かれている基礎的な用語や内容から出題してください。',
+        '【ルール】',
+        '・難問やひっかけは避け、基本の確認ができる易しめの問題にする。',
+        '・出題形式は「' + formatEl.value + '」にする。',
+        '・問題文と選択肢（4択の場合）だけを出力し、正解や解説はまだ書かない。',
+        '・1行目に「【単元・テーマ：〇〇】」と書いてから問題文を始める。',
+        toc ? '【補足テキスト・目次】\n' + toc : ''
+      ].filter(Boolean).join('\n');
+
+      try {
+        const reply = await callGemini(prompt, selectedImageBase64, selectedImageMime);
+        currentQuestionText = reply;
+        questionAreaEl.textContent = reply;
+        quizCardEl.style.display = 'block';
+        statusEl.textContent = '';
+        answerEl.focus();
+      } catch (err) {
+        statusEl.textContent = 'エラー: ' + (err && err.message ? err.message : err);
+      } finally {
+        nextBtn.disabled = false;
+        checkBtn.disabled = false;
+      }
+    }
+
+    async function checkAnswer() {
+      const userAns = answerEl.value.trim();
+      if (!currentQuestionText) return;
+      if (!userAns) {
+        alert('解答を入力してください。');
+        answerEl.focus();
+        return;
+      }
+
+      checkBtn.disabled = true;
+      nextBtn.disabled = true;
+      statusEl.textContent = '答え合わせと解説を作成中...';
+
+      const prompt = [
+        'あなたは高校の優しい家庭教師です。偏差値40くらいの高校生向けに、丁寧でわかりやすく採点と解説をしてください。',
+        '【出題した問題】',
+        currentQuestionText,
+        '【高校生の解答】',
+        userAns,
+        '【出力してほしい内容】',
+        '1. 正解・不正解（合っていれば褒める、間違っていても責めない）',
+        '2. 正解と、基礎からわかるやさしい解説'
+      ].join('\n');
+
+      try {
+        const reply = await callGemini(prompt, '', '');
+        feedbackAreaEl.textContent = reply;
+        feedbackAreaEl.style.display = 'block';
+        statusEl.textContent = '';
+      } catch (err) {
+        statusEl.textContent = 'エラー: ' + (err && err.message ? err.message : err);
+      } finally {
+        checkBtn.disabled = false;
+        nextBtn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
