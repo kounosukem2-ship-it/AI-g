@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>高校基礎ドリル（カメラ・目次から1問出題）</title>
+  <title>高校基礎ドリル（音・キャラ読み上げ対応）</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
@@ -82,12 +82,52 @@
       border-radius: 6px;
       margin-bottom: 12px;
     }
-    .feedback-box {
-      white-space: pre-wrap;
+    .tutor-area {
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
       background: #f4f6f8;
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 12px 14px;
       margin-top: 12px;
+    }
+    .chara-box {
+      flex: 0 0 92px;
+      text-align: center;
+    }
+    .chara-svg {
+      width: 88px;
+      height: 88px;
+      border-radius: 50%;
+      background: #fff0f6;
+      border: 2px solid #f48fb1;
+      transition: transform 0.25s ease;
+    }
+    .chara-svg.talking {
+      animation: bounce 0.45s infinite alternate;
+    }
+    @keyframes bounce {
+      from { transform: translateY(0px) scale(1); }
+      to { transform: translateY(-5px) scale(1.03); }
+    }
+    .chara-name {
+      font-size: 0.78rem;
+      font-weight: bold;
+      color: #ad1457;
+      margin-top: 4px;
+    }
+    .feedback-content {
+      flex: 1;
+      min-width: 0;
+    }
+    .feedback-text {
+      white-space: pre-wrap;
+    }
+    .speech-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
     }
     #status {
       font-size: 0.9rem;
@@ -109,6 +149,11 @@
         <option value="4択問題">4択問題</option>
         <option value="一問一答（短答）">一問一答（短答）</option>
       </select>
+
+      <label for="autoSpeakCheck" style="font-weight: normal; cursor: pointer;">
+        <input id="autoSpeakCheck" type="checkbox" checked />
+        解説を自動読み上げ
+      </label>
     </div>
 
     <div class="row">
@@ -126,6 +171,8 @@
     <div class="row" style="margin-top: 10px; margin-bottom: 0;">
       <button id="nextBtn" onclick="generateQuestion()">次の1問を出題する</button>
       <button type="button" class="secondary" onclick="clearToc()">メモをクリア</button>
+      <button type="button" class="secondary" onclick="playCorrectSound()">♪ 正解音テスト</button>
+      <button type="button" class="secondary" onclick="playWrongSound()">♪ 不正解音テスト</button>
     </div>
   </div>
 
@@ -140,15 +187,50 @@
       <button id="checkBtn" onclick="checkAnswer()">答え合わせ</button>
     </div>
 
-    <div id="feedbackArea" class="feedback-box" style="display: none;"></div>
+    <div id="feedbackArea" class="tutor-area" style="display: none;">
+      <div class="chara-box">
+        <!-- オリジナルのアイドル／家庭教師風イラスト -->
+        <svg id="charaSvg" class="chara-svg" viewBox="0 0 100 100" aria-label="担当キャラクター">
+          <!-- 髪 -->
+          <path d="M22 48 C22 20, 78 20, 78 48 L82 72 L18 72 Z" fill="#2b2d42" />
+          <!-- 顔 -->
+          <ellipse cx="50" cy="52" rx="22" ry="24" fill="#ffe0bd" />
+          <!-- 前髪 -->
+          <path d="M28 45 C32 30, 45 28, 50 38 C56 28, 68 30, 72 45 C65 37, 56 37, 50 43 C44 37, 35 37, 28 45 Z" fill="#2b2d42" />
+          <!-- ほっぺ -->
+          <ellipse cx="36" cy="57" rx="4.5" ry="2.5" fill="#ff9ebb" opacity="0.7" />
+          <ellipse cx="64" cy="57" rx="4.5" ry="2.5" fill="#ff9ebb" opacity="0.7" />
+          <!-- 目 -->
+          <circle cx="41" cy="51" r="3.2" fill="#1d1e2c" />
+          <circle cx="59" cy="51" r="3.2" fill="#1d1e2c" />
+          <circle cx="42" cy="50" r="1.1" fill="#ffffff" />
+          <circle cx="60" cy="50" r="1.1" fill="#ffffff" />
+          <!-- 口 -->
+          <path id="charaMouth" d="M44 62 Q50 67 56 62" stroke="#c94a6a" stroke-width="2.4" fill="none" stroke-linecap="round" />
+          <!-- 衣装（ジャケット・マイク風アクセサリー） -->
+          <path d="M25 88 C28 74, 72 74, 75 88 Z" fill="#3f51b5" />
+          <polygon points="45,76 50,86 55,76" fill="#ffffff" />
+        </svg>
+        <div class="chara-name">レン先生</div>
+      </div>
+
+      <div class="feedback-content">
+        <div id="feedbackText" class="feedback-text"></div>
+        <div class="speech-controls">
+          <button type="button" onclick="speakCurrentFeedback()">読み上げる</button>
+          <button type="button" class="secondary" onclick="stopSpeaking()">読み上げ停止</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script>
     const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzJtoFj96kZaDEhZWYYNLvbxSL8T6N50QI4Pcwx6nCP1BE_l2smn-WwekUVD7AlPTdz/exec';
-    const STORAGE_KEY = 'hs_basic_drill_toc_v2';
+    const STORAGE_KEY = 'hs_basic_drill_toc_v3';
 
     const modelEl = document.getElementById('modelInput');
     const formatEl = document.getElementById('formatSelect');
+    const autoSpeakEl = document.getElementById('autoSpeakCheck');
     const cameraEl = document.getElementById('cameraInput');
     const previewImgEl = document.getElementById('previewImg');
     const tocEl = document.getElementById('tocInput');
@@ -159,10 +241,15 @@
     const questionAreaEl = document.getElementById('questionArea');
     const answerEl = document.getElementById('answerInput');
     const feedbackAreaEl = document.getElementById('feedbackArea');
+    const feedbackTextEl = document.getElementById('feedbackText');
+    const charaSvgEl = document.getElementById('charaSvg');
+    const charaMouthEl = document.getElementById('charaMouth');
 
     let currentQuestionText = '';
+    let latestFeedbackText = '';
     let selectedImageBase64 = '';
     let selectedImageMime = 'image/jpeg';
+    let audioCtx = null;
 
     const savedToc = localStorage.getItem(STORAGE_KEY);
     if (savedToc) {
@@ -178,6 +265,104 @@
         checkAnswer();
       }
     });
+
+    function getAudioContext() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          audioCtx = new AudioContextClass();
+        }
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    }
+
+    // 正解音（明るい2音：ド→ソ）
+    function playCorrectSound() {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      playTone(ctx, 523.25, now, 0.14, 'sine');
+      playTone(ctx, 783.99, now + 0.14, 0.25, 'sine');
+    }
+
+    // 不正解音（低めの2音）
+    function playWrongSound() {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      playTone(ctx, 220.0, now, 0.18, 'triangle');
+      playTone(ctx, 174.61, now + 0.18, 0.26, 'triangle');
+    }
+
+    function playTone(ctx, freq, startTime, duration, type) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, startTime);
+      gain.gain.setValueAtTime(0.001, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.18, startTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + duration + 0.02);
+    }
+
+    function setCharaExpression(mode) {
+      if (mode === 'happy') {
+        charaMouthEl.setAttribute('d', 'M42 60 Q50 70 58 60');
+      } else if (mode === 'sad') {
+        charaMouthEl.setAttribute('d', 'M43 66 Q50 60 57 66');
+      } else {
+        charaMouthEl.setAttribute('d', 'M44 62 Q50 67 56 62');
+      }
+    }
+
+    function stopSpeaking() {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      charaSvgEl.classList.remove('talking');
+    }
+
+    function speakText(rawText) {
+      if (!('speechSynthesis' in window)) return;
+      stopSpeaking();
+
+      // 記号やマークダウンを少し読みやすく整える
+      const cleanText = rawText
+        .replace(/【判定：(正解|不正解)】/g, '$1です。')
+        .replace(/[*#`]/g, '')
+        .trim();
+
+      if (!cleanText) return;
+
+      const utter = new SpeechSynthesisUtterance(cleanText);
+      utter.lang = 'ja-JP';
+      utter.rate = 1.05;
+      utter.pitch = 1.1;
+
+      utter.onstart = function() {
+        charaSvgEl.classList.add('talking');
+      };
+      utter.onend = function() {
+        charaSvgEl.classList.remove('talking');
+      };
+      utter.onerror = function() {
+        charaSvgEl.classList.remove('talking');
+      };
+
+      window.speechSynthesis.speak(utter);
+    }
+
+    function speakCurrentFeedback() {
+      if (latestFeedbackText) {
+        speakText(latestFeedbackText);
+      }
+    }
 
     cameraEl.addEventListener('change', async function(e) {
       const file = e.target.files && e.target.files[0];
@@ -272,11 +457,14 @@
         return;
       }
 
+      stopSpeaking();
+      getAudioContext();
       nextBtn.disabled = true;
       checkBtn.disabled = true;
       statusEl.textContent = '基礎問題を1問作成中...';
       feedbackAreaEl.style.display = 'none';
-      feedbackAreaEl.textContent = '';
+      feedbackTextEl.textContent = '';
+      latestFeedbackText = '';
       answerEl.value = '';
 
       const prompt = [
@@ -316,26 +504,43 @@
         return;
       }
 
+      stopSpeaking();
+      getAudioContext();
       checkBtn.disabled = true;
       nextBtn.disabled = true;
       statusEl.textContent = '答え合わせと解説を作成中...';
 
       const prompt = [
-        'あなたは高校の優しい家庭教師です。偏差値40くらいの高校生向けに、丁寧でわかりやすく採点と解説をしてください。',
+        'あなたは明るく優しい家庭教師です。偏差値40くらいの高校生向けに、丁寧でわかりやすく採点と解説をしてください。',
         '【出題した問題】',
         currentQuestionText,
         '【高校生の解答】',
         userAns,
-        '【出力してほしい内容】',
-        '1. 正解・不正解（合っていれば褒める、間違っていても責めない）',
-        '2. 正解と、基礎からわかるやさしい解説'
+        '【出力ルール】',
+        '・1行目は必ず「【判定：正解】」または「【判定：不正解】」のどちらかを書いてください。',
+        '・そのあとに、正解と、つまずきやすいポイントを踏まえたやさしい解説を書いてください。',
+        '・正解でも不正解でも、温かく励ます口調にしてください。'
       ].join('\n');
 
       try {
         const reply = await callGemini(prompt, '', '');
-        feedbackAreaEl.textContent = reply;
+        latestFeedbackText = reply;
+        feedbackTextEl.textContent = reply;
         feedbackAreaEl.style.display = 'block';
         statusEl.textContent = '';
+
+        const isCorrect = /【判定：正解】/.test(reply) || (!/【判定：不正解】/.test(reply) && /正解です/.test(reply));
+        if (isCorrect) {
+          playCorrectSound();
+          setCharaExpression('happy');
+        } else {
+          playWrongSound();
+          setCharaExpression('sad');
+        }
+
+        if (autoSpeakEl.checked) {
+          speakText(reply);
+        }
       } catch (err) {
         statusEl.textContent = 'エラー: ' + (err && err.message ? err.message : err);
       } finally {
